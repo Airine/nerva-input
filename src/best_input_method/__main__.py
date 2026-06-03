@@ -1,5 +1,8 @@
+from best_input_method.tui import BestInputApp
+
+
 def main() -> None:
-    print("Best Input Method TUI coming soon.")
+    BestInputApp().run()
 
 
 if __name__ == "__main__":
