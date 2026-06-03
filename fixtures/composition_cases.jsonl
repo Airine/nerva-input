@@ -1,4 +1,5 @@
-{"raw":"wozaixie code review","expected":"我在写 code review","notes":"mixed with spaces"}
-{"raw":"wozaixiecodereview","expected":"我在写 code review","notes":"mixed without spaces"}
+{"raw":"wozaixie code review","expected":"我在写 code review","notes":"mixed with boundary spaces"}
+{"raw":"wozaixiecodereview","expected":"wozaixiecodereview","notes":"unspaced mixed input stays one pinyin segment"}
 {"raw":"wozaixie pull request","expected":"我在写 pull request","notes":"protected technical phrase"}
 {"raw":"wozaixie","expected":"我在写","notes":"Chinese-only baseline guard"}
+{"raw":"diyibanyouxianchangshi rime ruguo rime jieruchengbenyingxiang tui sudu keyixianzuo mock builtin baseline","expected":"第一版优先尝试 rime 如果 rime 接入成本影响 tui 速度 可以先做 mock builtin baseline","notes":"boundary-first demo case"}

@@ -13,9 +13,11 @@ Type examples:
 
 ```text
 wozaixie code review
-wozaixiecodereview
 wozaixie pull request
+diyibanyouxianchangshi rime ruguo rime jieruchengbenyingxiang tui sudu keyixianzuo mock builtin baseline
 ```
+
+Composition mode assumes spaces at Chinese/English and punctuation boundaries. For example, `wozaixie code review` can become `我在写 code review`, while `wozaixiecodereview` is treated as one pinyin segment in the v1 prototype.
 
 Key bindings:
 

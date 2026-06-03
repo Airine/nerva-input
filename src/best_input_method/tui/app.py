@@ -89,7 +89,7 @@ class BestInputApp(App):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Input(placeholder="Type raw letters, e.g. wozaixie code review", id="raw-input")
+        yield Input(placeholder="Use boundary spaces, e.g. wozaixie code review", id="raw-input")
         with Horizontal(id="main"):
             yield Static("Candidates will appear here.", id="candidates", classes="panel")
             yield Static("Analysis will appear here.", id="analysis", classes="panel")

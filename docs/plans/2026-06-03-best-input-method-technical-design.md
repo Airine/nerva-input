@@ -158,11 +158,11 @@ span {
 - 英文词典命中。
 - 用户词典命中。
 - 技术短语表命中。
-- 空格软边界。
+- 空格硬边界。
 - 已提交上下文。
 - typo edit distance。
 
-空格是强提示，但不是硬边界。比如 `wozaixie code review` 中跨空格合并要降权，但在必要时仍可探索。
+v1 prototype 要求用户在中英文切换和标点处加空格。空格是 hard boundary，`wozaixie code review` 会按 `wozaixie` + `code review` 解码，`wozaixiecodereview` 则保持为单个拼音段，不主动探索英文 substring。
 
 ## 本地评分
 
@@ -267,8 +267,8 @@ raw input -> expected output -> notes
 - 英文-only 单词。
 - 常见中英混排句。
 - 技术词和品牌词。
-- 带空格输入。
-- 不带空格输入。
+- 带中英文边界空格输入。
+- 不带空格输入保持单段的协议守卫。
 - typo 输入。
 - 拼音/英文重叠的歧义输入。
 - Rewrite Mode 示例。

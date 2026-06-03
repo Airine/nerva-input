@@ -60,12 +60,14 @@ async def test_tui_handles_empty_baseline_candidates():
         )
     )
 
-    raw = "diyibanyouxianchangshi rime ruguorimejieruchengbenyingxiangtuisudu1"
+    raw = "diyibanyouxianchangshi rime ruguo rime jieruchengbenyingxiang tui sudu1"
     async with app.run_test() as pilot:
         await pilot.click("#raw-input")
         await pilot.press(*raw)
 
         candidates = app.query_one("#candidates")
         baseline = app.query_one("#baseline")
-        assert raw in str(candidates.content)
+        assert (
+            "diyibanyouxianchangshi rime ruguo rime jieruchengbenyingxiang tui sudu1"
+        ) in str(candidates.content)
         assert "No baseline candidates." in str(baseline.content)

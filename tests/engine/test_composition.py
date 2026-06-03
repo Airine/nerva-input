@@ -10,6 +10,40 @@ class EmptyBaselineAdapter(BaselineAdapter):
         return BaselineResult(raw=raw, candidates=[], latency_ms=0.0)
 
 
+class MappingBaselineAdapter(BaselineAdapter):
+    def __init__(self, mapping: dict[str, str]) -> None:
+        self.mapping = mapping
+
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        candidate = EmptyBaselineAdapter().decode_pinyin(raw)
+        if raw not in self.mapping:
+            return candidate
+
+        from best_input_method.core.models import Candidate, Span
+
+        return BaselineResult(
+            raw=raw,
+            candidates=[
+                Candidate(
+                    text=self.mapping[raw],
+                    spans=[
+                        Span(
+                            raw=raw,
+                            start=0,
+                            end=len(raw),
+                            kind=SpanKind.PINYIN,
+                            candidates=[self.mapping[raw]],
+                        )
+                    ],
+                    score=10.0,
+                    score_parts={"baseline": 10.0},
+                    source="baseline",
+                )
+            ],
+            latency_ms=0.0,
+        )
+
+
 def test_decodes_mixed_input_with_space():
     engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
 
@@ -19,12 +53,12 @@ def test_decodes_mixed_input_with_space():
     assert candidates[0].source == "local"
 
 
-def test_decodes_mixed_input_without_space():
+def test_treats_unspaced_mixed_input_as_single_pinyin_segment():
     engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
 
     candidates = engine.decode("wozaixiecodereview")
 
-    assert candidates[0].text == "我在写 code review"
+    assert candidates[0].text == "wozaixiecodereview"
 
 
 def test_decodes_chinese_only_through_baseline():
@@ -36,12 +70,49 @@ def test_decodes_chinese_only_through_baseline():
     assert candidates[0].source == "baseline"
 
 
+def test_decodes_adjacent_english_tokens_with_spaces():
+    engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
+
+    candidates = engine.decode("wozaikan cursor code")
+
+    assert candidates[0].text == "我在看 cursor code"
+
+
+def test_decodes_space_delimited_demo_case():
+    engine = CompositionEngine(
+        MappingBaselineAdapter(
+            {
+                "diyibanyouxianchangshi": "第一版优先尝试",
+                "ruguo": "如果",
+                "jieruchengbenyingxiang": "接入成本影响",
+                "sudu": "速度",
+                "keyixianzuo": "可以先做",
+            }
+        ),
+        EnglishLexicon.default(),
+    )
+
+    candidates = engine.decode(
+        "diyibanyouxianchangshi rime ruguo rime jieruchengbenyingxiang "
+        "tui sudu keyixianzuo mock builtin baseline"
+    )
+
+    assert (
+        candidates[0].text
+        == "第一版优先尝试 rime 如果 rime 接入成本影响 tui 速度 可以先做 mock builtin baseline"
+    )
+
+
 def test_returns_fallback_candidate_when_baseline_has_no_candidates():
     engine = CompositionEngine(EmptyBaselineAdapter(), EnglishLexicon.default())
 
     candidates = engine.decode(
-        "diyibanyouxianchangshi rime ruguorimejieruchengbenyingxiangtuisudu1"
+        "diyibanyouxianchangshi rime ruguo rime jieruchengbenyingxiang tui sudu1"
     )
 
-    assert candidates[0].text == "diyibanyouxianchangshi rime ruguorimejieruchengbenyingxiangtuisudu1"
+    assert (
+        candidates[0].text
+        == "diyibanyouxianchangshi rime ruguo rime jieruchengbenyingxiang tui sudu1"
+    )
     assert candidates[0].spans[0].kind == SpanKind.UNKNOWN
+    assert any(span.raw == "rime" and span.protected for span in candidates[0].spans)

@@ -17,6 +17,11 @@ class MockBaselineAdapter(BaselineAdapter):
         "wozaixie": ["我在写"],
         "wozaikan": ["我在看"],
         "wozaile": ["我在了"],
+        "diyibanyouxianchangshi": ["第一版优先尝试"],
+        "ruguo": ["如果"],
+        "jieruchengbenyingxiang": ["接入成本影响"],
+        "sudu": ["速度"],
+        "keyixianzuo": ["可以先做"],
     }
 
     def decode_pinyin(self, raw: str) -> BaselineResult:
