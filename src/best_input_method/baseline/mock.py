@@ -1,0 +1,46 @@
+from time import perf_counter
+
+from best_input_method.baseline.base import BaselineAdapter, BaselineResult
+from best_input_method.core.models import Candidate, Span, SpanKind
+
+
+class MockBaselineAdapter(BaselineAdapter):
+    _dictionary = {
+        "wo": ["我"],
+        "zai": ["在"],
+        "xie": ["写", "些", "谢"],
+        "kan": ["看"],
+        "le": ["了"],
+        "na": ["那"],
+        "ge": ["个"],
+        "pr": ["PR"],
+        "wozaixie": ["我在写"],
+        "wozaikan": ["我在看"],
+        "wozaile": ["我在了"],
+    }
+
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        start = perf_counter()
+        normalized = raw.replace(" ", "").lower()
+        text = self._dictionary.get(normalized, [normalized])[0]
+        score = 10.0 if text != normalized else 0.0
+        candidate = Candidate(
+            text=text,
+            spans=[
+                Span(
+                    raw=normalized,
+                    start=0,
+                    end=len(normalized),
+                    kind=SpanKind.PINYIN,
+                    candidates=[text],
+                )
+            ],
+            score=score,
+            score_parts={"baseline": score},
+            source="baseline",
+        )
+        return BaselineResult(
+            raw=raw,
+            candidates=[candidate],
+            latency_ms=(perf_counter() - start) * 1000,
+        )
