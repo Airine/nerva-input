@@ -23,6 +23,7 @@ Key bindings:
 
 - `Ctrl+L`: rerank current candidates with DeepSeek.
 - `Ctrl+R`: explicitly rewrite the current top candidate with DeepSeek.
+- `Alt+1`..`Alt+9`: accept the numbered rewrite candidate, or the numbered local candidate when no rewrite is active.
 - `Ctrl+Q`: quit.
 
 ## Evaluate

@@ -1,6 +1,7 @@
 from collections.abc import Callable
 
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.widgets import Footer, Header, Input, Static
 
@@ -20,6 +21,10 @@ class BestInputApp(App):
     BINDINGS = [
         ("ctrl+l", "rerank", "DeepSeek rerank"),
         ("ctrl+r", "rewrite", "Rewrite"),
+        *[
+            Binding(f"alt+{index}", f"accept({index})", f"Accept {index}", show=False)
+            for index in range(1, 10)
+        ],
     ]
     CSS = """
     Screen {
@@ -86,6 +91,7 @@ class BestInputApp(App):
         self.rewrite_provider = rewrite_provider or DeepSeekRewriteProvider(self.deepseek_client)
         self.current_raw = ""
         self.current_candidates: list[Candidate] = []
+        self.current_rewrites: list[str] = []
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -95,7 +101,7 @@ class BestInputApp(App):
             yield Static("Analysis will appear here.", id="analysis", classes="panel")
         with Horizontal(id="llm-row"):
             yield Static(self._initial_model_status(), id="model", classes="panel")
-            yield Static("Rewrite candidates will appear here. Press Ctrl+R.", id="rewrite", classes="panel")
+            yield Static("Rewrite candidates will appear here. Ctrl+R rewrites; Alt+1..9 accepts.", id="rewrite", classes="panel")
         yield Static("Baseline comparison will appear here.", id="baseline")
         yield Footer()
 
@@ -115,11 +121,13 @@ class BestInputApp(App):
 
         if not raw.strip():
             self.current_candidates = []
+            self.current_rewrites = []
             candidates_widget.update("Candidates will appear here.")
             analysis_widget.update("Analysis will appear here.")
             baseline_widget.update(self.baseline_runtime.status)
             return
 
+        self.current_rewrites = []
         self.current_candidates = self.engine.decode(raw)
         candidates_widget.update(self._format_candidates(self.current_candidates))
         analysis_widget.update(self._format_analysis(self.current_candidates[0]))
@@ -167,10 +175,41 @@ class BestInputApp(App):
             return
 
         if not rewrites:
+            self.current_rewrites = []
             rewrite_widget.update("Rewrite disabled: DEEPSEEK_API_KEY is not configured.")
             return
 
+        self.current_rewrites = rewrites
         rewrite_widget.update(self._format_rewrites(rewrites))
+
+    def action_accept(self, index: int) -> None:
+        rewrite_widget = self.query_one("#rewrite", Static)
+        candidate_index = index - 1
+
+        if 0 <= candidate_index < len(self.current_rewrites):
+            candidate = Candidate(text=self.current_rewrites[candidate_index], source="rewrite")
+            self.current_candidates = [candidate]
+            self.query_one("#candidates", Static).update(
+                self._format_candidates(self.current_candidates)
+            )
+            self.query_one("#analysis", Static).update(self._format_analysis(candidate))
+            rewrite_widget.update(
+                f"Accepted rewrite {index}\n{candidate.text}\n\n"
+                f"{self._format_rewrites(self.current_rewrites)}"
+            )
+            return
+
+        if 0 <= candidate_index < len(self.current_candidates):
+            candidate = self.current_candidates[candidate_index]
+            self.current_candidates = [candidate]
+            self.query_one("#candidates", Static).update(
+                self._format_candidates(self.current_candidates)
+            )
+            self.query_one("#analysis", Static).update(self._format_analysis(candidate))
+            rewrite_widget.update(f"Accepted candidate {index}\n{candidate.text}")
+            return
+
+        rewrite_widget.update(f"Accept skipped: no item {index}.")
 
     def _deepseek_rerank(
         self,

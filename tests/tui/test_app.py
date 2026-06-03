@@ -51,6 +51,27 @@ async def test_tui_rewrite_shortcut_updates_rewrite_panel():
         assert "我在写 code review" in str(rewrite.content)
 
 
+async def test_tui_accepts_numbered_rewrite_candidate():
+    app = BestInputApp(
+        rewrite_provider=lambda text: [
+            "第一个结果",
+            "第二个结果",
+            "第三个结果",
+        ]
+    )
+
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*"wozaixie code review")
+        await pilot.press("ctrl+r")
+        await pilot.press("alt+3")
+
+        candidates = app.query_one("#candidates")
+        rewrite = app.query_one("#rewrite")
+        assert "1. 第三个结果" in str(candidates.content)
+        assert "Accepted rewrite 3" in str(rewrite.content)
+
+
 async def test_tui_handles_empty_baseline_candidates():
     app = BestInputApp(
         baseline_runtime=BaselineRuntime(
