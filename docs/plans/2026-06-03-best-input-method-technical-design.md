@@ -327,7 +327,7 @@ LLM 打开能改善难例
 
 - v1 使用 Python + Textual 做 TUI。
 - baseline 通过 `BaselineAdapter` 抽象接入。
-- Rime 先通过外部 bridge command 接入；没有 bridge 时自动降级到 mock baseline。
+- Rime 通过 `tools/rime_bridge` 的 C++ `librime` bridge 接入；没有 bridge 或数据未配置时自动降级到 mock baseline。
 - LLM 使用 DeepSeek OpenAI-compatible Chat Completions API，默认 model 为 `deepseek-v4-flash`。
 - DeepSeek 请求默认关闭 thinking mode，因为实时输入重排和显式改写不需要 reasoning。
 - Composition Mode 只做输入恢复；Rewrite Mode 通过 `Ctrl+R` 显式触发。

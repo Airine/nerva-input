@@ -44,19 +44,36 @@ python -m best_input_method
 
 ## Rime Baseline
 
-The prototype has a configurable Rime bridge adapter. It expects a command that accepts the raw pinyin as its first argument and prints either:
+The prototype has a C++ `librime` bridge under `tools/rime_bridge`.
+
+Build the bridge and fetch Rime data:
+
+```bash
+brew install librime
+tools/rime_bridge/build.sh
+tools/rime_bridge/fetch_rime_data.sh
+```
+
+Smoke test:
+
+```bash
+BEST_INPUT_METHOD_RIME_DEPLOY=1 \
+BEST_INPUT_METHOD_RIME_SCHEMA=luna_pinyin_simp \
+tools/rime_bridge/build/best-input-rime-bridge wozaixie
+```
+
+Expected shape:
 
 ```json
 {"candidates":["我在写","我在些"]}
 ```
 
-or one candidate per line.
-
 Enable it with:
 
 ```bash
 export BEST_INPUT_METHOD_BASELINE="rime"
-export BEST_INPUT_METHOD_RIME_COMMAND="/path/to/rime-bridge"
+export BEST_INPUT_METHOD_RIME_COMMAND="$PWD/tools/rime_bridge/build/best-input-rime-bridge"
+export BEST_INPUT_METHOD_RIME_SCHEMA="luna_pinyin_simp"
 python -m best_input_method
 ```
 
@@ -64,7 +81,7 @@ If no bridge is configured or available, the app falls back to `MockBaselineAdap
 
 ## Current Limitations
 
-- Rime is connected through an external bridge contract, not direct librime bindings yet.
+- Rime is connected through an external `librime` bridge process, not direct Python bindings yet.
 - LLM calls are manual shortcuts, not automatic per-keystroke calls.
 - The bilingual segmenter is still minimal and phrase-list based.
 - Rewrite Mode returns candidates but does not replace text in a host application yet.

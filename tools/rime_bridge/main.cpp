@@ -1,0 +1,253 @@
+#include <rime_api.h>
+
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string env_or_empty(const char* name) {
+  const char* value = std::getenv(name);
+  return value ? std::string(value) : std::string();
+}
+
+std::string json_escape(const std::string& value) {
+  std::ostringstream out;
+  for (unsigned char ch : value) {
+    switch (ch) {
+      case '"':
+        out << "\\\"";
+        break;
+      case '\\':
+        out << "\\\\";
+        break;
+      case '\b':
+        out << "\\b";
+        break;
+      case '\f':
+        out << "\\f";
+        break;
+      case '\n':
+        out << "\\n";
+        break;
+      case '\r':
+        out << "\\r";
+        break;
+      case '\t':
+        out << "\\t";
+        break;
+      default:
+        if (ch < 0x20) {
+          out << "\\u";
+          constexpr char hex[] = "0123456789abcdef";
+          out << "00" << hex[(ch >> 4) & 0xf] << hex[ch & 0xf];
+        } else {
+          out << static_cast<char>(ch);
+        }
+    }
+  }
+  return out.str();
+}
+
+void print_candidates(const std::vector<std::string>& candidates) {
+  std::cout << "{\"candidates\":[";
+  for (size_t i = 0; i < candidates.size(); ++i) {
+    if (i) {
+      std::cout << ",";
+    }
+    std::cout << "\"" << json_escape(candidates[i]) << "\"";
+  }
+  std::cout << "]}\n";
+}
+
+fs::path first_existing_dir(const std::vector<fs::path>& candidates) {
+  for (const auto& candidate : candidates) {
+    if (!candidate.empty() && fs::exists(candidate) && fs::is_directory(candidate)) {
+      return candidate;
+    }
+  }
+  return {};
+}
+
+fs::path default_user_dir() {
+  std::string configured = env_or_empty("BEST_INPUT_METHOD_RIME_USER_DATA_DIR");
+  if (!configured.empty()) {
+    return configured;
+  }
+  configured = env_or_empty("RIME_USER_DATA_DIR");
+  if (!configured.empty()) {
+    return configured;
+  }
+  const std::string home = env_or_empty("HOME");
+  if (!home.empty()) {
+    return fs::path(home) / "Library" / "Application Support" / "best-input-method" / "rime";
+  }
+  return fs::temp_directory_path() / "best-input-method-rime";
+}
+
+fs::path find_shared_data_dir(const char* argv0) {
+  std::string configured = env_or_empty("BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR");
+  if (!configured.empty()) {
+    return configured;
+  }
+  configured = env_or_empty("RIME_SHARED_DATA_DIR");
+  if (!configured.empty()) {
+    return configured;
+  }
+
+  fs::path exe_dir;
+  try {
+    exe_dir = fs::canonical(fs::path(argv0)).parent_path();
+  } catch (...) {
+    exe_dir = fs::current_path();
+  }
+
+  return first_existing_dir({
+      fs::current_path() / "tools" / "rime_bridge" / "rime-data",
+      exe_dir / "rime-data",
+      exe_dir / ".." / "rime-data",
+      exe_dir / ".." / ".." / "tools" / "rime_bridge" / "rime-data",
+      "/Library/Input Methods/Squirrel.app/Contents/SharedSupport",
+      "/opt/homebrew/share/rime-data",
+      "/usr/local/share/rime-data",
+  });
+}
+
+int max_candidates() {
+  std::string configured = env_or_empty("BEST_INPUT_METHOD_RIME_MAX_CANDIDATES");
+  if (configured.empty()) {
+    return 9;
+  }
+  try {
+    return std::max(1, std::stoi(configured));
+  } catch (...) {
+    return 9;
+  }
+}
+
+void configure_traits(
+    RimeTraits& traits,
+    const std::string& shared_dir,
+    const std::string& user_dir) {
+  RIME_STRUCT_INIT(RimeTraits, traits);
+  traits.shared_data_dir = shared_dir.c_str();
+  traits.user_data_dir = user_dir.c_str();
+  traits.distribution_name = "Best Input Method";
+  traits.distribution_code_name = "best_input_method";
+  traits.distribution_version = "0.1.0";
+  traits.app_name = "rime.best_input_method";
+  traits.min_log_level = 2;
+  traits.log_dir = "";
+}
+
+std::vector<std::string> collect_candidates(RimeApi* api, RimeSessionId session, int limit) {
+  std::vector<std::string> candidates;
+  RimeContext context;
+  std::memset(&context, 0, sizeof(context));
+  RIME_STRUCT_INIT(RimeContext, context);
+  if (api->get_context(session, &context)) {
+    for (int i = 0; i < context.menu.num_candidates && static_cast<int>(candidates.size()) < limit; ++i) {
+      if (context.menu.candidates[i].text) {
+        candidates.emplace_back(context.menu.candidates[i].text);
+      }
+    }
+    api->free_context(&context);
+  }
+
+  if (!candidates.empty() || !RIME_API_AVAILABLE(api, candidate_list_begin)) {
+    return candidates;
+  }
+
+  RimeCandidateListIterator iterator;
+  std::memset(&iterator, 0, sizeof(iterator));
+  if (!api->candidate_list_begin(session, &iterator)) {
+    return candidates;
+  }
+  do {
+    if (iterator.candidate.text) {
+      candidates.emplace_back(iterator.candidate.text);
+    }
+  } while (static_cast<int>(candidates.size()) < limit && api->candidate_list_next(&iterator));
+  api->candidate_list_end(&iterator);
+  return candidates;
+}
+
+int run_bridge(int argc, char** argv) {
+  if (argc < 2) {
+    std::cerr << "usage: best-input-rime-bridge <pinyin> [schema_id]\n";
+    return 64;
+  }
+
+  const std::string input = argv[1];
+  const std::string schema_id = argc >= 3 ? argv[2] : env_or_empty("BEST_INPUT_METHOD_RIME_SCHEMA");
+  fs::path shared_dir = find_shared_data_dir(argv[0]);
+  fs::path user_dir = default_user_dir();
+  if (shared_dir.empty()) {
+    std::cerr << "Rime shared data dir not found. Set BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR.\n";
+    return 65;
+  }
+  fs::create_directories(user_dir);
+
+  RimeApi* api = rime_get_api();
+  if (!api) {
+    std::cerr << "rime_get_api failed.\n";
+    return 66;
+  }
+
+  RimeTraits traits;
+  std::memset(&traits, 0, sizeof(traits));
+  const std::string shared_dir_string = shared_dir.string();
+  const std::string user_dir_string = user_dir.string();
+  configure_traits(traits, shared_dir_string, user_dir_string);
+  api->setup(&traits);
+  api->initialize(&traits);
+
+  if (env_or_empty("BEST_INPUT_METHOD_RIME_DEPLOY") == "1") {
+    api->start_maintenance(True);
+    api->join_maintenance_thread();
+  }
+
+  RimeSessionId session = api->create_session();
+  if (!session) {
+    api->finalize();
+    std::cerr << "failed to create Rime session.\n";
+    return 67;
+  }
+
+  if (!schema_id.empty() && RIME_API_AVAILABLE(api, select_schema)) {
+    api->select_schema(session, schema_id.c_str());
+  }
+  if (RIME_API_AVAILABLE(api, set_option)) {
+    api->set_option(session, "ascii_mode", False);
+  }
+
+  if (!api->simulate_key_sequence(session, input.c_str())) {
+    api->destroy_session(session);
+    api->finalize();
+    std::cerr << "simulate_key_sequence failed for input: " << input << "\n";
+    return 68;
+  }
+
+  print_candidates(collect_candidates(api, session, max_candidates()));
+
+  api->destroy_session(session);
+  api->finalize();
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    return run_bridge(argc, argv);
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << "\n";
+    return 1;
+  }
+}
