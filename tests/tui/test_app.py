@@ -1,4 +1,11 @@
 from best_input_method.tui import BestInputApp
+from best_input_method.baseline import BaselineRuntime
+from best_input_method.baseline.base import BaselineAdapter, BaselineResult
+
+
+class EmptyBaselineAdapter(BaselineAdapter):
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        return BaselineResult(raw=raw, candidates=[], latency_ms=0.0)
 
 
 def test_tui_app_constructs():
@@ -42,3 +49,23 @@ async def test_tui_rewrite_shortcut_updates_rewrite_panel():
 
         rewrite = app.query_one("#rewrite")
         assert "我在写 code review" in str(rewrite.content)
+
+
+async def test_tui_handles_empty_baseline_candidates():
+    app = BestInputApp(
+        baseline_runtime=BaselineRuntime(
+            adapter=EmptyBaselineAdapter(),
+            name="empty",
+            status="Empty baseline for test.",
+        )
+    )
+
+    raw = "diyibanyouxianchangshi rime ruguorimejieruchengbenyingxiangtuisudu1"
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*raw)
+
+        candidates = app.query_one("#candidates")
+        baseline = app.query_one("#baseline")
+        assert raw in str(candidates.content)
+        assert "No baseline candidates." in str(baseline.content)

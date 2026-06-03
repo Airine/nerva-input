@@ -36,7 +36,12 @@ def evaluate_cases(
 
     for case in load_composition_cases(fixture_path):
         local_top1 = engine.decode(case.raw)[0].text
-        baseline_top1 = baseline.decode_pinyin(case.raw.replace(" ", "")).candidates[0].text
+        baseline_candidates = baseline.decode_pinyin(case.raw.replace(" ", "")).candidates
+        baseline_top1 = (
+            baseline_candidates[0].text
+            if baseline_candidates
+            else "No baseline candidates."
+        )
         rows.append(
             EvaluationRow(
                 raw=case.raw,

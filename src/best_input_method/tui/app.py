@@ -123,11 +123,7 @@ class BestInputApp(App):
         self.current_candidates = self.engine.decode(raw)
         candidates_widget.update(self._format_candidates(self.current_candidates))
         analysis_widget.update(self._format_analysis(self.current_candidates[0]))
-        baseline = self.engine.baseline.decode_pinyin(raw.replace(" ", "")).candidates[0]
-        baseline_widget.update(
-            f"Baseline ({self.baseline_runtime.name}): {baseline.text}  score={baseline.score:.1f}\n"
-            f"{self.baseline_runtime.status}"
-        )
+        baseline_widget.update(self._format_baseline(raw))
 
     def action_rerank(self) -> None:
         model_widget = self.query_one("#model", Static)
@@ -153,7 +149,8 @@ class BestInputApp(App):
 
         self.current_candidates = candidates
         self.query_one("#candidates", Static).update(self._format_candidates(candidates))
-        self.query_one("#analysis", Static).update(self._format_analysis(candidates[0]))
+        if candidates:
+            self.query_one("#analysis", Static).update(self._format_analysis(candidates[0]))
         model_widget.update(status)
 
     def action_rewrite(self) -> None:
@@ -201,6 +198,20 @@ class BestInputApp(App):
         for index, candidate in enumerate(candidates[:9], start=1):
             lines.append(f"{index}. {candidate.text}  [{candidate.source}] score={candidate.score:.1f}")
         return "\n".join(lines)
+
+    def _format_baseline(self, raw: str) -> str:
+        baseline_candidates = self.engine.baseline.decode_pinyin(raw.replace(" ", "")).candidates
+        if not baseline_candidates:
+            return (
+                f"Baseline ({self.baseline_runtime.name}): No baseline candidates.\n"
+                f"{self.baseline_runtime.status}"
+            )
+
+        baseline = baseline_candidates[0]
+        return (
+            f"Baseline ({self.baseline_runtime.name}): {baseline.text}  score={baseline.score:.1f}\n"
+            f"{self.baseline_runtime.status}"
+        )
 
     def _format_analysis(self, candidate: Candidate) -> str:
         lines = ["Analysis", f"text: {candidate.text}", ""]
