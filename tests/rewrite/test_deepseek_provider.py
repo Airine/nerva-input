@@ -29,3 +29,24 @@ def test_deepseek_rewrite_provider_disabled_without_key():
     provider = DeepSeekRewriteProvider(FakeClient())
 
     assert provider("hello") == []
+
+
+def test_deepseek_rewrite_provider_filters_full_english_translation_for_chinese_text():
+    class FakeClient:
+        is_configured = True
+
+        def chat_json(self, system_prompt: str, user_prompt: str) -> dict:
+            assert "Do not translate the whole text into another language" in system_prompt
+            assert "Preserve the original language mix" in system_prompt
+            return {
+                "rewrites": [
+                    "Both rerank and rewrite are automatically triggered by default.",
+                    "rerank 和 rewrite 默认自动触发。",
+                ]
+            }
+
+    provider = DeepSeekRewriteProvider(FakeClient())
+
+    rewrites = provider("rerank 和 rewrite 都默认自动触发")
+
+    assert rewrites == ["rerank 和 rewrite 默认自动触发。"]
