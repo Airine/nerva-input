@@ -24,5 +24,31 @@ LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchS
 "$LSREGISTER" -f "$DEST" 2>/dev/null || true
 killall TextInputMenuAgent 2>/dev/null || true
 
+tis_visible=0
+for _ in {1..15}; do
+  if swift -e 'import Carbon
+import Darwin
+let sources = TISCreateInputSourceList([:] as CFDictionary, true).takeRetainedValue() as NSArray
+for item in sources {
+  let source = item as! TISInputSource
+  guard let idValue = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { continue }
+  let id = String(describing: Unmanaged<AnyObject>.fromOpaque(idValue).takeUnretainedValue())
+  if id == "com.bestinput.inputmethod.bestinput" {
+    exit(0)
+  }
+}
+exit(1)
+' >/dev/null 2>&1; then
+    tis_visible=1
+    break
+  fi
+  sleep 1
+done
+
 echo "Installed BestInput.app to $DEST"
+if [ "$tis_visible" -eq 1 ]; then
+  echo "Best Input is visible to macOS Text Input Services."
+else
+  echo "Best Input was installed, but macOS has not listed it yet. Close and reopen System Settings, or log out and back in if it still does not appear." >&2
+fi
 echo "Open System Settings > Keyboard > Text Input and add Best Input."
