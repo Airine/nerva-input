@@ -7,7 +7,7 @@ BUILD_DIR="$ROOT/.build/macos-ime"
 APP_DIR="$BUILD_DIR/BestInput.app"
 
 cd "$IME_DIR"
-swift build -c debug
+swift build -c debug >&2
 BIN_DIR="$(swift build -c debug --show-bin-path)"
 
 rm -rf "$APP_DIR"
