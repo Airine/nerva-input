@@ -32,6 +32,12 @@ Key bindings:
 python -m best_input_method eval fixtures/composition_cases.jsonl
 ```
 
+## Product Smoke
+
+```bash
+scripts/smoke-macos-product.sh
+```
+
 ## macOS IME Development
 
 ```bash
