@@ -29,11 +29,9 @@
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>LSBackgroundOnly</key>
-  <string>1</string>
-  <key>LSUIElement</key>
-  <string>1</string>
+  <true/>
   <key>NSPrincipalClass</key>
-  <string>NSApplication</string>
+  <string>BestInputApplication</string>
   <key>NSSupportsSuddenTermination</key>
   <true/>
   <key>tsInputMethodCharacterRepertoireKey</key>
