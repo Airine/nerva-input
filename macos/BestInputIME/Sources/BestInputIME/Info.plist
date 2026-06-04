@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
-  <string>English</string>
+  <string>en</string>
   <key>CFBundleDisplayName</key>
   <string>Best Input</string>
   <key>CFBundleExecutable</key>
@@ -18,22 +18,24 @@
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
   <string>0.1.0</string>
+  <key>CFBundleSupportedPlatforms</key>
+  <array>
+    <string>MacOSX</string>
+  </array>
   <key>CFBundleSignature</key>
   <string>????</string>
   <key>CFBundleVersion</key>
   <string>1</string>
   <key>InputMethodConnectionName</key>
-  <string>com.bestinput.inputmethod.bestinput_Connection</string>
+  <string>BestInput_1_Connection</string>
   <key>InputMethodServerControllerClass</key>
-  <string>BestInputController</string>
+  <string>BestInputIME.BestInputController</string>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>11.0</string>
   <key>LSBackgroundOnly</key>
   <true/>
   <key>NSPrincipalClass</key>
-  <string>BestInputApplication</string>
-  <key>NSSupportsSuddenTermination</key>
-  <true/>
+  <string>BestInputIME.BestInputApplication</string>
   <key>tsInputMethodCharacterRepertoireKey</key>
   <array>
     <string>Latn</string>
