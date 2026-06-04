@@ -41,6 +41,14 @@ scripts/install-macos-ime.sh
 
 After installing, open System Settings > Keyboard > Text Input and add Best Input.
 
+## macOS Companion Development
+
+```bash
+cd macos/BestInputCompanion
+swift build
+.build/debug/BestInputCompanion
+```
+
 ## DeepSeek V4 Flash
 
 The LLM connector uses DeepSeek's OpenAI-compatible Chat Completions API.
