@@ -1,4 +1,5 @@
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import perf_counter
 
 from pydantic import ValidationError
@@ -74,3 +75,31 @@ class EngineService:
 
 def encode_json(payload: dict) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+def run_http_service(host: str = "127.0.0.1", port: int = 8765) -> None:
+    service = EngineService.for_test()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self._send_service_response("GET", self.path, b"")
+
+        def do_POST(self) -> None:
+            content_length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(content_length)
+            self._send_service_response("POST", self.path, body)
+
+        def _send_service_response(self, method: str, path: str, body: bytes) -> None:
+            status, payload = service.handle(method, path, body)
+            response = encode_json(payload)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    with ThreadingHTTPServer((host, port), Handler) as httpd:
+        httpd.serve_forever()

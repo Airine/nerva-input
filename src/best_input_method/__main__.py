@@ -12,6 +12,8 @@ def run(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command")
     eval_parser = subparsers.add_parser("eval", help="Evaluate composition fixtures")
     eval_parser.add_argument("fixture", type=Path)
+    serve_parser = subparsers.add_parser("serve", help="Run the engine service")
+    serve_parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
     if args.command == "eval":
@@ -21,13 +23,25 @@ def run(argv: list[str] | None = None) -> int:
         print(format_evaluation_result(result))
         return 0
 
+    if args.command == "serve":
+        host = "127.0.0.1"
+        port = 8765
+        print(f"BestInput engine service listening on {host}:{port}")
+        if args.dry_run:
+            return 0
+
+        from best_input_method.service.server import run_http_service
+
+        run_http_service(host=host, port=port)
+        return 0
+
     BestInputApp().run()
     return 0
 
 
-def main() -> None:
-    raise SystemExit(run())
+def main(argv: list[str] | None = None) -> int:
+    return run(argv)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
