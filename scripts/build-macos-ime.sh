@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IME_DIR="$ROOT/macos/BestInputIME"
 BUILD_DIR="$ROOT/.build/macos-ime"
+CONFIGURATION="${CONFIGURATION:-Release}"
 APP_DIR="$BUILD_DIR/Best Input.app"
 PRODUCT_DIR="$BUILD_DIR/product"
 OBJ_DIR="$BUILD_DIR/obj"
@@ -25,8 +26,9 @@ xcodebuild \
   -quiet \
   -project "$IME_DIR/BestInputIME.xcodeproj" \
   -target BestInputIME \
-  -configuration Debug \
+  -configuration "$CONFIGURATION" \
   ARCHS="$(uname -m)" \
+  CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
   OBJROOT="$OBJ_DIR" \
   SYMROOT="$SYM_DIR" \
   DSTROOT="$DST_DIR" \

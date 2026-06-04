@@ -29,11 +29,9 @@
   <key>TISInputSourceID</key>
   <string>com.bestinput.inputmethod.bestinput</string>
   <key>TISIntendedLanguage</key>
-  <string>en</string>
+  <string>zh-Hans</string>
   <key>ComponentInputModeDict</key>
   <dict>
-    <key>TISUnifiedUIForInputMethodEnabling</key>
-    <true/>
     <key>tsInputModeListKey</key>
     <dict>
       <key>com.bestinput.inputmethod.bestinput.BestInput</key>
@@ -41,15 +39,16 @@
         <key>TISInputSourceID</key>
         <string>com.bestinput.inputmethod.bestinput.BestInput</string>
         <key>TISIntendedLanguage</key>
-        <string>en</string>
+        <string>zh-Hans</string>
         <key>tsInputModeAlternateMenuIconFileKey</key>
         <string>BestInput.tiff</string>
         <key>tsInputModeCharacterRepertoireKey</key>
         <array>
+          <string>Hans</string>
           <string>Latn</string>
         </array>
         <key>tsInputModeDefaultStateKey</key>
-        <true/>
+        <false/>
         <key>tsInputModeIsVisibleKey</key>
         <true/>
         <key>tsInputModeKeyEquivalentKey</key>
@@ -72,17 +71,24 @@
     </array>
   </dict>
   <key>InputMethodConnectionName</key>
-  <string>BestInputIME_1_Connection</string>
+  <string>BestInputIME_Connection</string>
   <key>InputMethodServerControllerClass</key>
+  <string>BestInputController</string>
+  <key>InputMethodServerDelegateClass</key>
   <string>BestInputController</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSBackgroundOnly</key>
+  <false/>
+  <key>LSUIElement</key>
   <true/>
   <key>NSPrincipalClass</key>
   <string>NSApplication</string>
+  <key>TICapsLockLanguageSwitchCapable</key>
+  <true/>
   <key>tsInputMethodCharacterRepertoireKey</key>
   <array>
+    <string>Hans</string>
     <string>Latn</string>
   </array>
   <key>tsInputMethodIconFileKey</key>

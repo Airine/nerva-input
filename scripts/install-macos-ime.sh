@@ -15,7 +15,7 @@ mkdir -p "$HOME/Library/Input Methods"
 if [ -d "$ROOT/.worktrees" ]; then
   while IFS= read -r stale_app; do
     "$LSREGISTER" -u "$stale_app" 2>/dev/null || true
-  done < <(find "$ROOT/.worktrees" -path "*/.build/macos-ime/BestInput.app" -type d 2>/dev/null)
+  done < <(find "$ROOT/.worktrees" \( -path "*/.build/macos-ime/BestInput.app" -o -path "*/.build/macos-ime/Best Input.app" \) -type d 2>/dev/null)
 fi
 if [ -d "$SYSTEM_DEST" ]; then
   if rm -rf "$SYSTEM_DEST" 2>/dev/null; then
