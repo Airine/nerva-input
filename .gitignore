@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.build/
 tools/rime_bridge/build/
 tools/rime_bridge/rime-data/
 macos/**/.build/

@@ -32,6 +32,15 @@ Key bindings:
 python -m best_input_method eval fixtures/composition_cases.jsonl
 ```
 
+## macOS IME Development
+
+```bash
+scripts/build-macos-ime.sh
+scripts/install-macos-ime.sh
+```
+
+After installing, open System Settings > Keyboard > Text Input and add Best Input.
+
 ## DeepSeek V4 Flash
 
 The LLM connector uses DeepSeek's OpenAI-compatible Chat Completions API.
