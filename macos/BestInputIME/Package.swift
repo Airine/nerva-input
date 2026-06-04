@@ -11,7 +11,7 @@ let package = Package(
         .executableTarget(
             name: "BestInputIME",
             path: "Sources/BestInputIME",
-            exclude: ["Info.plist", "BestInputIME.entitlements", "AppDelegate.swift", "BestInput.tiff"]
+            exclude: ["Info.plist", "BestInput.tiff", "en.lproj"]
         )
     ]
 )

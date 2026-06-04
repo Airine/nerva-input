@@ -26,16 +26,61 @@
   <string>????</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>TISInputSourceID</key>
+  <string>com.bestinput.inputmethod.bestinput</string>
+  <key>TISIntendedLanguage</key>
+  <string>en</string>
+  <key>ComponentInputModeDict</key>
+  <dict>
+    <key>TISUnifiedUIForInputMethodEnabling</key>
+    <true/>
+    <key>tsInputModeListKey</key>
+    <dict>
+      <key>com.bestinput.inputmethod.bestinput.BestInput</key>
+      <dict>
+        <key>TISInputSourceID</key>
+        <string>com.bestinput.inputmethod.bestinput.BestInput</string>
+        <key>TISIntendedLanguage</key>
+        <string>en</string>
+        <key>tsInputModeAlternateMenuIconFileKey</key>
+        <string>BestInput.tiff</string>
+        <key>tsInputModeCharacterRepertoireKey</key>
+        <array>
+          <string>Latn</string>
+        </array>
+        <key>tsInputModeDefaultStateKey</key>
+        <true/>
+        <key>tsInputModeIsVisibleKey</key>
+        <true/>
+        <key>tsInputModeKeyEquivalentKey</key>
+        <string></string>
+        <key>tsInputModeKeyEquivalentModifiersKey</key>
+        <integer>0</integer>
+        <key>tsInputModeMenuIconFileKey</key>
+        <string>BestInput.tiff</string>
+        <key>tsInputModePaletteIconFileKey</key>
+        <string>BestInput.tiff</string>
+        <key>tsInputModePrimaryInScriptKey</key>
+        <true/>
+        <key>tsInputModeScriptKey</key>
+        <string>smUnicodeScript</string>
+      </dict>
+    </dict>
+    <key>tsVisibleInputModeOrderedArrayKey</key>
+    <array>
+      <string>com.bestinput.inputmethod.bestinput.BestInput</string>
+    </array>
+  </dict>
   <key>InputMethodConnectionName</key>
-  <string>BestInput_1_Connection</string>
+  <string>BestInputIME_1_Connection</string>
   <key>InputMethodServerControllerClass</key>
-  <string>BestInputIME.BestInputController</string>
+  <string>BestInputController</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSBackgroundOnly</key>
   <true/>
   <key>NSPrincipalClass</key>
-  <string>BestInputIME.BestInputApplication</string>
+  <string>NSApplication</string>
   <key>tsInputMethodCharacterRepertoireKey</key>
   <array>
     <string>Latn</string>

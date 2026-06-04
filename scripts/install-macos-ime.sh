@@ -3,10 +3,20 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="$("$ROOT/scripts/build-macos-ime.sh")"
-DEST="$HOME/Library/Input Methods/BestInput.app"
+DEST="$HOME/Library/Input Methods/Best Input.app"
+LEGACY_DEST="$HOME/Library/Input Methods/BestInput.app"
 SYSTEM_DEST="/Library/Input Methods/BestInput.app"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+INPUT_MODE_ID="com.bestinput.inputmethod.bestinput.BestInput"
 
 mkdir -p "$HOME/Library/Input Methods"
+"$LSREGISTER" -u "$APP_DIR" 2>/dev/null || true
+"$LSREGISTER" -u "$LEGACY_DEST" 2>/dev/null || true
+if [ -d "$ROOT/.worktrees" ]; then
+  while IFS= read -r stale_app; do
+    "$LSREGISTER" -u "$stale_app" 2>/dev/null || true
+  done < <(find "$ROOT/.worktrees" -path "*/.build/macos-ime/BestInput.app" -type d 2>/dev/null)
+fi
 if [ -d "$SYSTEM_DEST" ]; then
   if rm -rf "$SYSTEM_DEST" 2>/dev/null; then
     echo "Removed conflicting system-wide BestInput.app from $SYSTEM_DEST" >&2
@@ -16,12 +26,17 @@ if [ -d "$SYSTEM_DEST" ]; then
     exit 1
   fi
 fi
+rm -rf "$LEGACY_DEST"
 rm -rf "$DEST"
 cp -R "$APP_DIR" "$DEST"
+"$LSREGISTER" -u "$APP_DIR" 2>/dev/null || true
+rm -rf "$APP_DIR"
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
 
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 "$LSREGISTER" -f -R -trusted "$DEST" 2>/dev/null || true
+"$LSREGISTER" -u "$APP_DIR" 2>/dev/null || true
+killall BestInputIME 2>/dev/null || true
+killall imklaunchagent 2>/dev/null || true
 killall TextInputMenuAgent 2>/dev/null || true
 
 tis_visible=0
@@ -34,7 +49,7 @@ for item in sources {
   let source = item as! TISInputSource
   guard let idValue = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { continue }
   let id = String(describing: Unmanaged<AnyObject>.fromOpaque(idValue).takeUnretainedValue())
-  if id == "com.bestinput.inputmethod.bestinput" {
+  if id == "'"$INPUT_MODE_ID"'" {
     exit(0)
   }
 }
@@ -51,7 +66,7 @@ exit(1)
   sleep 1
 done
 
-echo "Installed BestInput.app to $DEST"
+echo "Installed Best Input.app to $DEST"
 if [ "$tis_visible" -eq 1 ]; then
   echo "Best Input is visible to macOS Text Input Services."
 else

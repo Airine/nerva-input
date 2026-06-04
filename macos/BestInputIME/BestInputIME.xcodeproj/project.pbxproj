@@ -7,20 +7,21 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		BIM000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000011 /* AppDelegate.swift */; };
+		BIM000000000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000011 /* main.swift */; };
 		BIM000000000000000000002 /* BestInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000012 /* BestInputController.swift */; };
 		BIM000000000000000000003 /* EngineClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000013 /* EngineClient.swift */; };
 		BIM000000000000000000004 /* BestInput.tiff in Resources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000014 /* BestInput.tiff */; };
+		BIM000000000000000000005 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000016 /* InfoPlist.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		BIM000000000000000000010 /* BestInputIME.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BestInputIME.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		BIM000000000000000000011 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		BIM000000000000000000011 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		BIM000000000000000000012 /* BestInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputController.swift; sourceTree = "<group>"; };
 		BIM000000000000000000013 /* EngineClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineClient.swift; sourceTree = "<group>"; };
 		BIM000000000000000000014 /* BestInput.tiff */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = BestInput.tiff; sourceTree = "<group>"; };
 		BIM000000000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		BIM000000000000000000016 /* BestInputIME.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BestInputIME.entitlements; sourceTree = "<group>"; };
+		BIM000000000000000000016 /* InfoPlist.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -46,8 +47,8 @@
 			isa = PBXGroup;
 			children = (
 				BIM000000000000000000015 /* Info.plist */,
-				BIM000000000000000000016 /* BestInputIME.entitlements */,
-				BIM000000000000000000011 /* AppDelegate.swift */,
+				BIM000000000000000000016 /* InfoPlist.strings */,
+				BIM000000000000000000011 /* main.swift */,
 				BIM000000000000000000012 /* BestInputController.swift */,
 				BIM000000000000000000013 /* EngineClient.swift */,
 				BIM000000000000000000014 /* BestInput.tiff */,
@@ -122,6 +123,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BIM000000000000000000004 /* BestInput.tiff in Resources */,
+				BIM000000000000000000005 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -132,7 +134,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BIM000000000000000000001 /* AppDelegate.swift in Sources */,
+				BIM000000000000000000001 /* main.swift in Sources */,
 				BIM000000000000000000002 /* BestInputController.swift in Sources */,
 				BIM000000000000000000003 /* EngineClient.swift in Sources */,
 			);
@@ -144,14 +146,12 @@
 		BIM000000000000000000081 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Sources/BestInputIME/BestInputIME.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_APP_SANDBOX = YES;
+				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
-				ENABLE_USER_SELECTED_FILES = readonly;
 				EXECUTABLE_NAME = BestInputIME;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sources/BestInputIME/Info.plist;
@@ -174,14 +174,12 @@
 		BIM000000000000000000082 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = Sources/BestInputIME/BestInputIME.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_APP_SANDBOX = YES;
+				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
-				ENABLE_USER_SELECTED_FILES = readonly;
 				EXECUTABLE_NAME = BestInputIME;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Sources/BestInputIME/Info.plist;

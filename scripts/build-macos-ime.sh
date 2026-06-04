@@ -4,12 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IME_DIR="$ROOT/macos/BestInputIME"
 BUILD_DIR="$ROOT/.build/macos-ime"
-APP_DIR="$BUILD_DIR/BestInput.app"
+APP_DIR="$BUILD_DIR/Best Input.app"
 PRODUCT_DIR="$BUILD_DIR/product"
 OBJ_DIR="$BUILD_DIR/obj"
 SYM_DIR="$BUILD_DIR/sym"
 DST_DIR="$BUILD_DIR/dst"
 PRODUCT_APP="$PRODUCT_DIR/Best Input.app"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 if ! command -v xcodebuild >/dev/null 2>&1; then
   echo "xcodebuild is required to build the macOS input method bundle." >&2
@@ -25,6 +26,7 @@ xcodebuild \
   -project "$IME_DIR/BestInputIME.xcodeproj" \
   -target BestInputIME \
   -configuration Debug \
+  ARCHS="$(uname -m)" \
   OBJROOT="$OBJ_DIR" \
   SYMROOT="$SYM_DIR" \
   DSTROOT="$DST_DIR" \
@@ -40,5 +42,7 @@ if [ ! -d "$PRODUCT_APP" ]; then
 fi
 
 cp -R "$PRODUCT_APP" "$APP_DIR"
+"$LSREGISTER" -u "$PRODUCT_APP" 2>/dev/null || true
+"$LSREGISTER" -u "$APP_DIR" 2>/dev/null || true
 
 echo "$APP_DIR"
