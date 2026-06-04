@@ -44,6 +44,18 @@ final class BestInputController: IMKInputController {
             return false
         }
 
+        if let index = candidateIndex(for: string) {
+            if let client = sender as? IMKTextInput {
+                client.insertText(
+                    candidates[index].text,
+                    replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+                )
+            }
+            buffer = ""
+            candidates = []
+            return true
+        }
+
         buffer.append(string)
         refreshComposition(client: sender as? IMKTextInput)
         return true
@@ -91,5 +103,14 @@ final class BestInputController: IMKInputController {
 
     private func currentCompositionText() -> String {
         candidates.first?.text ?? buffer
+    }
+
+    private func candidateIndex(for string: String) -> Int? {
+        guard string.count == 1, let digit = Int(string), digit >= 1, digit <= 9 else {
+            return nil
+        }
+
+        let index = digit - 1
+        return index < candidates.count ? index : nil
     }
 }
