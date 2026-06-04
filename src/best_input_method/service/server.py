@@ -89,7 +89,10 @@ def _parse_content_length(header_value: str | None) -> int | None:
     return content_length
 
 
-def run_http_service(host: str = "127.0.0.1", port: int = 8765) -> None:
+def make_http_server(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+) -> ThreadingHTTPServer:
     service = EngineService.for_test()
 
     class Handler(BaseHTTPRequestHandler):
@@ -120,5 +123,9 @@ def run_http_service(host: str = "127.0.0.1", port: int = 8765) -> None:
         def log_message(self, format: str, *args: object) -> None:
             return
 
-    with ThreadingHTTPServer((host, port), Handler) as httpd:
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def run_http_service(host: str = "127.0.0.1", port: int = 8765) -> None:
+    with make_http_server(host=host, port=port) as httpd:
         httpd.serve_forever()
