@@ -5,3 +5,4 @@ __pycache__/
 .pytest_cache/
 tools/rime_bridge/build/
 tools/rime_bridge/rime-data/
+macos/**/.build/

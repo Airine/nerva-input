@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.bestinput.ime</string>
+  <key>CFBundleName</key>
+  <string>Best Input</string>
+  <key>CFBundleExecutable</key>
+  <string>BestInputIME</string>
+  <key>InputMethodConnectionName</key>
+  <string>BestInput_1_Connection</string>
+  <key>InputMethodServerControllerClass</key>
+  <string>BestInputController</string>
+</dict>
+</plist>
