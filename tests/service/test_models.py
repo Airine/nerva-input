@@ -1,4 +1,7 @@
-from best_input_method.service.models import DecodeRequest, DecodeResponse
+import pytest
+from pydantic import ValidationError
+
+from best_input_method.service.models import DecodeOptions, DecodeRequest, DecodeResponse
 
 
 def test_decode_request_defaults():
@@ -31,3 +34,14 @@ def test_decode_response_round_trips_candidate_payload():
 
     assert payload["status"] == "ok"
     assert payload["candidates"][0]["text"] == "我在写 code review"
+
+
+@pytest.mark.parametrize("max_candidates", [0, 10])
+def test_decode_options_rejects_out_of_bounds_max_candidates(max_candidates):
+    with pytest.raises(ValidationError):
+        DecodeOptions(max_candidates=max_candidates)
+
+
+def test_decode_options_rejects_camel_case_max_candidates():
+    with pytest.raises(ValidationError):
+        DecodeOptions(maxCandidates=5)
