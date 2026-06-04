@@ -52,10 +52,10 @@ def test_decode_uses_composition_engine():
     assert set(payload) == {"candidates", "latency_ms", "status"}
     assert payload["status"] == "ok"
     candidate = payload["candidates"][0]
-    assert {"text", "source", "score", "spans", "score_parts"} <= set(candidate)
+    assert set(candidate) == {"text", "source", "score", "spans", "score_parts"}
     assert candidate["text"] == "我在写 code review"
     span = candidate["spans"][0]
-    assert {"raw", "start", "end", "kind", "candidates", "protected"} <= set(span)
+    assert set(span) == {"raw", "start", "end", "kind", "candidates", "protected"}
 
 
 def test_decode_rejects_invalid_max_candidates():
