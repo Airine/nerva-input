@@ -47,31 +47,30 @@ class BestInputApp(App):
     }
 
     #candidates {
-        width: 2fr;
-    }
-
-    #analysis {
-        width: 3fr;
-    }
-
-    #baseline {
-        height: 5;
-        margin: 0 2 1 2;
-        border: solid $secondary;
-        padding: 1 2;
-    }
-
-    #llm-row {
-        height: 9;
-        margin: 0 2 1 2;
-    }
-
-    #model {
         width: 1fr;
     }
 
     #rewrite {
         width: 1fr;
+    }
+
+    #status-row {
+        height: 5;
+        margin: 0 2 1 2;
+    }
+
+    #baseline {
+        width: 1fr;
+        border: solid $secondary;
+        padding: 1 2;
+        margin: 0 1 0 0;
+    }
+
+    #model {
+        width: 1fr;
+        border: solid $secondary;
+        padding: 1 2;
+        margin: 0;
     }
     """
 
@@ -98,11 +97,10 @@ class BestInputApp(App):
         yield Input(placeholder="Use boundary spaces, e.g. wozaixie code review", id="raw-input")
         with Horizontal(id="main"):
             yield Static("Candidates will appear here.", id="candidates", classes="panel")
-            yield Static("Analysis will appear here.", id="analysis", classes="panel")
-        with Horizontal(id="llm-row"):
-            yield Static(self._initial_model_status(), id="model", classes="panel")
             yield Static("Rewrite candidates will appear here. Ctrl+R rewrites; Alt+1..9 accepts.", id="rewrite", classes="panel")
-        yield Static("Baseline comparison will appear here.", id="baseline")
+        with Horizontal(id="status-row"):
+            yield Static("Baseline comparison will appear here.", id="baseline")
+            yield Static(self._initial_model_status(), id="model")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -116,21 +114,18 @@ class BestInputApp(App):
     def _render_candidates(self, raw: str) -> None:
         self.current_raw = raw
         candidates_widget = self.query_one("#candidates", Static)
-        analysis_widget = self.query_one("#analysis", Static)
         baseline_widget = self.query_one("#baseline", Static)
 
         if not raw.strip():
             self.current_candidates = []
             self.current_rewrites = []
             candidates_widget.update("Candidates will appear here.")
-            analysis_widget.update("Analysis will appear here.")
             baseline_widget.update(self.baseline_runtime.status)
             return
 
         self.current_rewrites = []
         self.current_candidates = self.engine.decode(raw)
         candidates_widget.update(self._format_candidates(self.current_candidates))
-        analysis_widget.update(self._format_analysis(self.current_candidates[0]))
         baseline_widget.update(self._format_baseline(raw))
 
     def action_rerank(self) -> None:
@@ -157,8 +152,6 @@ class BestInputApp(App):
 
         self.current_candidates = candidates
         self.query_one("#candidates", Static).update(self._format_candidates(candidates))
-        if candidates:
-            self.query_one("#analysis", Static).update(self._format_analysis(candidates[0]))
         model_widget.update(status)
 
     def action_rewrite(self) -> None:
@@ -192,7 +185,6 @@ class BestInputApp(App):
             self.query_one("#candidates", Static).update(
                 self._format_candidates(self.current_candidates)
             )
-            self.query_one("#analysis", Static).update(self._format_analysis(candidate))
             rewrite_widget.update(
                 f"Accepted rewrite {index}\n{candidate.text}\n\n"
                 f"{self._format_rewrites(self.current_rewrites)}"
@@ -205,7 +197,6 @@ class BestInputApp(App):
             self.query_one("#candidates", Static).update(
                 self._format_candidates(self.current_candidates)
             )
-            self.query_one("#analysis", Static).update(self._format_analysis(candidate))
             rewrite_widget.update(f"Accepted candidate {index}\n{candidate.text}")
             return
 
@@ -226,10 +217,9 @@ class BestInputApp(App):
     def _initial_model_status(self) -> str:
         configured = "configured" if self.deepseek_client.is_configured else "missing DEEPSEEK_API_KEY"
         return (
-            f"DeepSeek model: {self.deepseek_client.settings.model}\n"
-            f"Base URL: {self.deepseek_client.settings.base_url}\n"
-            f"Status: {configured}\n"
-            "Press Ctrl+L to rerank."
+            f"DeepSeek: {self.deepseek_client.settings.model} | "
+            f"{self.deepseek_client.settings.base_url} | "
+            f"{configured}"
         )
 
     def _format_candidates(self, candidates: list[Candidate]) -> str:
@@ -251,18 +241,6 @@ class BestInputApp(App):
             f"Baseline ({self.baseline_runtime.name}): {baseline.text}  score={baseline.score:.1f}\n"
             f"{self.baseline_runtime.status}"
         )
-
-    def _format_analysis(self, candidate: Candidate) -> str:
-        lines = ["Analysis", f"text: {candidate.text}", ""]
-        lines.append("spans:")
-        for span in candidate.spans:
-            protected = " protected" if span.protected else ""
-            lines.append(f"- {span.raw} ({span.kind.value}{protected})")
-        lines.append("")
-        lines.append("score:")
-        for key, value in candidate.score_parts.items():
-            lines.append(f"- {key}: {value:.1f}")
-        return "\n".join(lines)
 
     def _format_rewrites(self, rewrites: list[str]) -> str:
         lines = ["Rewrite candidates"]

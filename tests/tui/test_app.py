@@ -25,6 +25,18 @@ async def test_tui_updates_candidates_on_input():
         assert "我在写 code review" in str(candidates.content)
 
 
+async def test_tui_layout_uses_two_main_panels_and_bottom_status_row():
+    app = BestInputApp()
+
+    async with app.run_test():
+        assert list(app.query("#analysis")) == []
+        assert app.query_one("#candidates")
+        assert app.query_one("#rewrite")
+        assert app.query_one("#status-row")
+        assert app.query_one("#baseline")
+        assert app.query_one("#model")
+
+
 async def test_tui_rerank_shortcut_updates_model_panel():
     app = BestInputApp(
         reranker=lambda raw, candidates, protected: (candidates, "fake rerank applied"),
