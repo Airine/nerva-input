@@ -31,3 +31,11 @@ def test_default_lexicon_includes_demo_boundary_tokens():
     matches = lexicon.find_matches("keyixianzuo mock builtin baseline")
 
     assert [match.raw for match in matches] == ["mock", "builtin", "baseline"]
+
+
+def test_default_lexicon_protects_rerank_rewrite_and_token():
+    lexicon = EnglishLexicon.default()
+
+    matches = lexicon.find_matches("rerank he rewrite yegengfei token")
+
+    assert [match.raw for match in matches] == ["rerank", "rewrite", "token"]
