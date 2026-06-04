@@ -133,3 +133,17 @@ def test_protects_technical_english_and_domain_phrases_in_sentence():
     assert any(span.raw == "rerank" and span.protected for span in candidates[0].spans)
     assert any(span.raw == "rewrite" and span.protected for span in candidates[0].spans)
     assert any(span.raw == "token" and span.protected for span in candidates[0].spans)
+
+
+def test_decodes_screenshot_sentence_with_compact_domain_phrase():
+    engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
+
+    candidates = engine.decode(
+        "rerank he rewrite doumorenzidongchufa tiyangengzidong dan rewrite "
+        "huigengrongyidaraoyonghu yegengfei token"
+    )
+
+    assert (
+        candidates[0].text
+        == "rerank 和 rewrite 都默认自动触发 体验更自动 但 rewrite 会更容易打扰用户 也更费 token"
+    )
