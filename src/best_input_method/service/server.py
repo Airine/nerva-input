@@ -47,12 +47,22 @@ class EngineService:
             return 400, {"status": "bad_request"}
 
         start = perf_counter()
-        candidates = self.engine.decode(request.raw)
+        try:
+            candidates = self.engine.decode(request.raw)
+            candidate_payloads = [
+                candidate.model_dump(mode="json")
+                for candidate in candidates[: request.options.max_candidates]
+            ]
+        except Exception:
+            latency_ms = (perf_counter() - start) * 1000
+            response = DecodeResponse(
+                candidates=[],
+                latency_ms=latency_ms,
+                status="error",
+            )
+            return 500, response.model_dump(mode="json")
+
         latency_ms = (perf_counter() - start) * 1000
-        candidate_payloads = [
-            candidate.model_dump(mode="json")
-            for candidate in candidates[: request.options.max_candidates]
-        ]
         response = DecodeResponse(
             candidates=candidate_payloads,
             latency_ms=latency_ms,

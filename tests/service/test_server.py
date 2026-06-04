@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from best_input_method.baseline import (
     BaselineAdapter,
     BaselineResult,
@@ -22,6 +24,11 @@ class MultiCandidateBaselineAdapter(BaselineAdapter):
         )
 
 
+class RaisingBaselineAdapter(BaselineAdapter):
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        raise RuntimeError("baseline failed")
+
+
 def test_health_returns_ok():
     service = EngineService.for_test()
 
@@ -42,8 +49,13 @@ def test_decode_uses_composition_engine():
     status, payload = service.handle("POST", "/decode", body)
 
     assert status == 200
+    assert set(payload) == {"candidates", "latency_ms", "status"}
     assert payload["status"] == "ok"
-    assert payload["candidates"][0]["text"] == "我在写 code review"
+    candidate = payload["candidates"][0]
+    assert {"text", "source", "score", "spans", "score_parts"} <= set(candidate)
+    assert candidate["text"] == "我在写 code review"
+    span = candidate["spans"][0]
+    assert {"raw", "start", "end", "kind", "candidates", "protected"} <= set(span)
 
 
 def test_decode_rejects_invalid_max_candidates():
@@ -59,6 +71,37 @@ def test_decode_rejects_invalid_max_candidates():
 
     assert status == 400
     assert payload["status"] == "bad_request"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"{",
+        b"[]",
+        json.dumps({"raw": "ni", "extra": 1}).encode(),
+        json.dumps({"raw": "ni", "options": {"maxCandidates": 1}}).encode(),
+    ],
+)
+def test_decode_rejects_bad_request_bodies(body: bytes):
+    service = EngineService.for_test()
+
+    status, payload = service.handle("POST", "/decode", body)
+
+    assert status == 400
+    assert payload["status"] == "bad_request"
+
+
+def test_decode_returns_error_response_when_engine_raises():
+    service = EngineService.for_test(baseline=RaisingBaselineAdapter())
+    body = json.dumps({"raw": "ni"}).encode()
+
+    status, payload = service.handle("POST", "/decode", body)
+
+    assert status == 500
+    assert payload["status"] == "error"
+    assert payload["candidates"] == []
+    assert "latency_ms" in payload
 
 
 def test_decode_limits_candidates_from_options():
