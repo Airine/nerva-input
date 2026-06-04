@@ -1,4 +1,6 @@
 from collections.abc import Callable
+import subprocess
+import sys
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -16,13 +18,37 @@ RerankCallable = Callable[[str, list[Candidate], list[Span]], tuple[list[Candida
 RewriteProvider = Callable[[str], list[str]]
 
 
+class CopyModeInput(Input):
+    def on_key(self, event) -> None:
+        app = self.app
+        if isinstance(app, BestInputApp) and app.handle_pending_copy_key(event):
+            event.prevent_default()
+            event.stop()
+
+
 class BestInputApp(App):
     TITLE = "Best Input Method"
     BINDINGS = [
         ("ctrl+l", "rerank", "DeepSeek rerank"),
         ("ctrl+r", "rewrite", "Rewrite"),
+        ("ctrl+g", "copy_candidate_mode", "Copy candidate"),
+        ("ctrl+o", "copy_rewrite_mode", "Copy rewrite"),
         *[
-            Binding(f"alt+{index}", f"accept({index})", f"Accept {index}", show=False)
+            Binding(
+                f"ctrl+{index}",
+                f"accept_candidate({index})",
+                f"Accept candidate {index}",
+                show=False,
+            )
+            for index in range(1, 10)
+        ],
+        *[
+            Binding(
+                f"ctrl+shift+{index}",
+                f"accept_rewrite({index})",
+                f"Accept rewrite {index}",
+                show=False,
+            )
             for index in range(1, 10)
         ],
     ]
@@ -91,13 +117,19 @@ class BestInputApp(App):
         self.current_raw = ""
         self.current_candidates: list[Candidate] = []
         self.current_rewrites: list[str] = []
+        self.pending_copy_target: str | None = None
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Input(placeholder="Use boundary spaces, e.g. wozaixie code review", id="raw-input")
+        yield CopyModeInput(placeholder="Use boundary spaces, e.g. wozaixie code review", id="raw-input")
         with Horizontal(id="main"):
             yield Static("Candidates will appear here.", id="candidates", classes="panel")
-            yield Static("Rewrite candidates will appear here. Ctrl+R rewrites; Alt+1..9 accepts.", id="rewrite", classes="panel")
+            yield Static(
+                "Rewrite candidates will appear here. Ctrl+R rewrites; "
+                "Ctrl+G then 1..9 copies candidates; Ctrl+O then 1..9 copies rewrites.",
+                id="rewrite",
+                classes="panel",
+            )
         with Horizontal(id="status-row"):
             yield Static("Baseline comparison will appear here.", id="baseline")
             yield Static(self._initial_model_status(), id="model")
@@ -110,6 +142,31 @@ class BestInputApp(App):
         if event.input.id != "raw-input":
             return
         self._render_candidates(event.value)
+
+    def on_key(self, event) -> None:
+        if self.handle_pending_copy_key(event):
+            event.prevent_default()
+            event.stop()
+
+    def handle_pending_copy_key(self, event) -> bool:
+        if event.key == "escape" and self.pending_copy_target:
+            self.pending_copy_target = None
+            self.query_one("#model", Static).update("Copy mode cancelled.")
+            return True
+
+        if not self.pending_copy_target or event.character not in {
+            str(i) for i in range(1, 10)
+        }:
+            return False
+
+        index = int(event.character)
+        target = self.pending_copy_target
+        self.pending_copy_target = None
+        if target == "candidate":
+            self.action_accept_candidate(index)
+        else:
+            self.action_accept_rewrite(index)
+        return True
 
     def _render_candidates(self, raw: str) -> None:
         self.current_raw = raw
@@ -175,32 +232,73 @@ class BestInputApp(App):
         self.current_rewrites = rewrites
         rewrite_widget.update(self._format_rewrites(rewrites))
 
-    def action_accept(self, index: int) -> None:
+    def action_copy_candidate_mode(self) -> None:
+        self.pending_copy_target = "candidate"
+        self.query_one("#model", Static).update(
+            "Copy candidate mode: press 1..9, Esc cancels."
+        )
+
+    def action_copy_rewrite_mode(self) -> None:
+        self.pending_copy_target = "rewrite"
+        self.query_one("#model", Static).update(
+            "Copy rewrite mode: press 1..9, Esc cancels."
+        )
+
+    def action_accept_candidate(self, index: int) -> None:
+        rewrite_widget = self.query_one("#rewrite", Static)
+        candidate_index = index - 1
+
+        if 0 <= candidate_index < len(self.current_candidates):
+            candidate = self.current_candidates[candidate_index]
+            self.current_candidates = [candidate]
+            copy_status = self._copy_to_system_clipboard(candidate.text)
+            self.query_one("#candidates", Static).update(
+                self._format_candidates(self.current_candidates)
+            )
+            self._show_copy_status(f"candidate {index}", candidate.text, copy_status)
+            return
+
+        rewrite_widget.update(f"Accept skipped: no candidate {index}.")
+
+    def action_accept_rewrite(self, index: int) -> None:
         rewrite_widget = self.query_one("#rewrite", Static)
         candidate_index = index - 1
 
         if 0 <= candidate_index < len(self.current_rewrites):
             candidate = Candidate(text=self.current_rewrites[candidate_index], source="rewrite")
             self.current_candidates = [candidate]
+            copy_status = self._copy_to_system_clipboard(candidate.text)
             self.query_one("#candidates", Static).update(
                 self._format_candidates(self.current_candidates)
             )
-            rewrite_widget.update(
-                f"Accepted rewrite {index}\n{candidate.text}\n\n"
-                f"{self._format_rewrites(self.current_rewrites)}"
+            self._show_copy_status(
+                f"rewrite {index}",
+                candidate.text,
+                copy_status,
             )
             return
 
-        if 0 <= candidate_index < len(self.current_candidates):
-            candidate = self.current_candidates[candidate_index]
-            self.current_candidates = [candidate]
-            self.query_one("#candidates", Static).update(
-                self._format_candidates(self.current_candidates)
-            )
-            rewrite_widget.update(f"Accepted candidate {index}\n{candidate.text}")
-            return
+        rewrite_widget.update(f"Accept skipped: no rewrite {index}.")
 
-        rewrite_widget.update(f"Accept skipped: no item {index}.")
+    def _copy_to_system_clipboard(self, text: str) -> str:
+        self.copy_to_clipboard(text)
+        if sys.platform != "darwin":
+            return "terminal clipboard"
+        try:
+            subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=1.0)
+            return "macOS clipboard"
+        except (OSError, subprocess.SubprocessError):
+            return "terminal clipboard only; pbcopy failed"
+
+    def _show_copy_status(
+        self,
+        label: str,
+        text: str,
+        copy_status: str,
+    ) -> None:
+        self.query_one("#model", Static).update(
+            f"Copy triggered: {label} -> {copy_status}\n{text}"
+        )
 
     def _deepseek_rerank(
         self,

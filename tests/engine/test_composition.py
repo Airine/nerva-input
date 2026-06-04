@@ -147,3 +147,17 @@ def test_decodes_screenshot_sentence_with_compact_domain_phrase():
         candidates[0].text
         == "rerank 和 rewrite 都默认自动触发 体验更自动 但 rewrite 会更容易打扰用户 也更费 token"
     )
+
+
+def test_decodes_long_sentence_condition_without_wrong_yichang_candidate():
+    engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
+
+    candidates = engine.decode(
+        "jiexialaizuoxingnengyouhua weishenme "
+        "juziyichangdazideshihouhuozheshanchudeshihoujiuhuikadun"
+    )
+
+    assert (
+        candidates[0].text
+        == "接下来做性能优化 为什么 句子一长，打字的时候或者删除的时候就会卡顿"
+    )

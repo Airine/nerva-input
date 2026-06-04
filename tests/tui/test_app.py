@@ -76,12 +76,76 @@ async def test_tui_accepts_numbered_rewrite_candidate():
         await pilot.click("#raw-input")
         await pilot.press(*"wozaixie code review")
         await pilot.press("ctrl+r")
-        await pilot.press("alt+3")
+        await pilot.press("ctrl+shift+3")
 
         candidates = app.query_one("#candidates")
         rewrite = app.query_one("#rewrite")
+        model = app.query_one("#model")
         assert "1. 第三个结果" in str(candidates.content)
-        assert "Accepted rewrite 3" in str(rewrite.content)
+        assert "Copy triggered" not in str(rewrite.content)
+        assert "1. 第一个结果" in str(rewrite.content)
+        assert "Copy triggered: rewrite 3" in str(model.content)
+        assert app.clipboard == "第三个结果"
+
+
+async def test_tui_accepts_numbered_candidate_and_copies_to_clipboard():
+    app = BestInputApp()
+
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*"wozaixie code review")
+        await pilot.press("ctrl+1")
+
+        candidates = app.query_one("#candidates")
+        rewrite = app.query_one("#rewrite")
+        model = app.query_one("#model")
+        assert "1. 我在写 code review" in str(candidates.content)
+        assert "Copy triggered" not in str(rewrite.content)
+        assert "Copy triggered: candidate 1" in str(model.content)
+        assert app.clipboard == "我在写 code review"
+
+
+async def test_tui_copies_candidate_with_two_step_shortcut():
+    app = BestInputApp()
+
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*"wozaixie code review")
+        await pilot.press("ctrl+g")
+        await pilot.press("1")
+
+        raw_input = app.query_one("#raw-input")
+        rewrite = app.query_one("#rewrite")
+        model = app.query_one("#model")
+        assert raw_input.value == "wozaixie code review"
+        assert "Copy triggered" not in str(rewrite.content)
+        assert "Copy triggered: candidate 1" in str(model.content)
+        assert app.clipboard == "我在写 code review"
+
+
+async def test_tui_copies_rewrite_with_two_step_shortcut():
+    app = BestInputApp(
+        rewrite_provider=lambda text: [
+            "第一个结果",
+            "第二个结果",
+        ]
+    )
+
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*"wozaixie code review")
+        await pilot.press("ctrl+r")
+        await pilot.press("ctrl+o")
+        await pilot.press("2")
+
+        raw_input = app.query_one("#raw-input")
+        rewrite = app.query_one("#rewrite")
+        model = app.query_one("#model")
+        assert raw_input.value == "wozaixie code review"
+        assert "Copy triggered" not in str(rewrite.content)
+        assert "1. 第一个结果" in str(rewrite.content)
+        assert "Copy triggered: rewrite 2" in str(model.content)
+        assert app.clipboard == "第二个结果"
 
 
 async def test_tui_handles_empty_baseline_candidates():
