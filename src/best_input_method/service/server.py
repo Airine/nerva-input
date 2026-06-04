@@ -77,6 +77,18 @@ def encode_json(payload: dict) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
+def _parse_content_length(header_value: str | None) -> int | None:
+    try:
+        content_length = int(header_value or "0")
+    except ValueError:
+        return None
+
+    if content_length < 0:
+        return None
+
+    return content_length
+
+
 def run_http_service(host: str = "127.0.0.1", port: int = 8765) -> None:
     service = EngineService.for_test()
 
@@ -85,12 +97,19 @@ def run_http_service(host: str = "127.0.0.1", port: int = 8765) -> None:
             self._send_service_response("GET", self.path, b"")
 
         def do_POST(self) -> None:
-            content_length = int(self.headers.get("Content-Length", "0"))
+            content_length = _parse_content_length(self.headers.get("Content-Length"))
+            if content_length is None:
+                self._send_json_response(400, {"status": "bad_request"})
+                return
+
             body = self.rfile.read(content_length)
             self._send_service_response("POST", self.path, body)
 
         def _send_service_response(self, method: str, path: str, body: bytes) -> None:
             status, payload = service.handle(method, path, body)
+            self._send_json_response(status, payload)
+
+        def _send_json_response(self, status: int, payload: dict) -> None:
             response = encode_json(payload)
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")

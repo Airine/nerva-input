@@ -9,6 +9,7 @@ from best_input_method.baseline import (
 )
 from best_input_method.core.models import Candidate
 from best_input_method.lexicon import EnglishLexicon
+from best_input_method.service import server as service_server
 from best_input_method.service.server import EngineService, encode_json
 
 
@@ -134,3 +135,25 @@ def test_encode_json_returns_utf8_without_ascii_escaping():
     encoded = encode_json(payload)
 
     assert encoded == json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("header_value", "expected"),
+    [
+        (None, 0),
+        ("0", 0),
+        ("12", 12),
+    ],
+)
+def test_parse_content_length_accepts_non_negative_values(
+    header_value: str | None,
+    expected: int,
+):
+    assert service_server._parse_content_length(header_value) == expected
+
+
+@pytest.mark.parametrize("header_value", ["abc", "-1"])
+def test_parse_content_length_rejects_malformed_or_negative_values(
+    header_value: str,
+):
+    assert service_server._parse_content_length(header_value) is None
