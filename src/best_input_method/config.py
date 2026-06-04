@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import tomllib
+
+
+APP_HOME_ENV = "BIM_HOME"
+DEFAULT_APP_HOME = Path.home() / ".bim"
+CONFIG_FILE_NAME = "config.toml"
+ENV_FILE_NAME = "env"
+
+
+CONFIG_ENV_MAP = {
+    ("deepseek", "api_key"): "DEEPSEEK_API_KEY",
+    ("deepseek", "base_url"): "DEEPSEEK_BASE_URL",
+    ("deepseek", "model"): "DEEPSEEK_MODEL",
+    ("deepseek", "timeout_seconds"): "DEEPSEEK_TIMEOUT_SECONDS",
+    ("baseline", "type"): "BEST_INPUT_METHOD_BASELINE",
+    ("baseline", "rime_command"): "BEST_INPUT_METHOD_RIME_COMMAND",
+    ("baseline", "rime_schema"): "BEST_INPUT_METHOD_RIME_SCHEMA",
+    ("tmux", "send"): "BEST_INPUT_METHOD_TMUX_SEND",
+    ("tmux", "enter"): "BEST_INPUT_METHOD_TMUX_ENTER",
+    ("service", "host"): "BEST_INPUT_METHOD_SERVICE_HOST",
+    ("service", "port"): "BEST_INPUT_METHOD_SERVICE_PORT",
+}
+
+
+DEFAULT_CONFIG = """# Best Input Method config
+
+[deepseek]
+# api_key can also live in ~/.bim/env.
+base_url = "https://api.deepseek.com"
+model = "deepseek-v4-flash"
+timeout_seconds = 10
+
+[baseline]
+type = "mock"
+# type = "rime"
+# rime_command = "/absolute/path/to/best-input-rime-bridge"
+# rime_schema = "luna_pinyin_simp"
+
+[tmux]
+send = true
+enter = false
+
+[service]
+host = "127.0.0.1"
+port = 8765
+"""
+
+
+DEFAULT_ENV = """# Secrets and local overrides for Best Input Method.
+# Values here are loaded before ~/.bim/config.toml and after real shell env.
+
+# DEEPSEEK_API_KEY=sk-...
+# DEEPSEEK_BASE_URL=https://api.deepseek.com
+# DEEPSEEK_MODEL=deepseek-v4-flash
+
+# BEST_INPUT_METHOD_BASELINE=rime
+# BEST_INPUT_METHOD_RIME_COMMAND=/absolute/path/to/best-input-rime-bridge
+# BEST_INPUT_METHOD_RIME_SCHEMA=luna_pinyin_simp
+"""
+
+
+def app_home() -> Path:
+    return Path(os.environ.get(APP_HOME_ENV, DEFAULT_APP_HOME)).expanduser()
+
+
+def config_path() -> Path:
+    return app_home() / CONFIG_FILE_NAME
+
+
+def env_path() -> Path:
+    return app_home() / ENV_FILE_NAME
+
+
+def load_app_environment() -> None:
+    _load_env_file(env_path())
+    _load_toml_config(config_path())
+
+
+def init_app_home(overwrite: bool = False) -> tuple[Path, Path]:
+    home = app_home()
+    home.mkdir(parents=True, exist_ok=True)
+    config = home / CONFIG_FILE_NAME
+    env = home / ENV_FILE_NAME
+
+    if overwrite or not config.exists():
+        config.write_text(DEFAULT_CONFIG, encoding="utf-8")
+
+    if overwrite or not env.exists():
+        env.write_text(DEFAULT_ENV, encoding="utf-8")
+        env.chmod(0o600)
+
+    return config, env
+
+
+def _load_env_file(path: Path) -> None:
+    if not path.exists():
+        return
+
+    for line in path.read_text(encoding="utf-8").splitlines():
+        key_value = _parse_env_line(line)
+        if key_value is None:
+            continue
+        key, value = key_value
+        os.environ.setdefault(key, value)
+
+
+def _parse_env_line(line: str) -> tuple[str, str] | None:
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#") or "=" not in stripped:
+        return None
+
+    key, value = stripped.split("=", 1)
+    key = key.strip()
+    value = value.strip()
+    if not key:
+        return None
+
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        value = value[1:-1]
+
+    return key, value
+
+
+def _load_toml_config(path: Path) -> None:
+    if not path.exists():
+        return
+
+    payload = tomllib.loads(path.read_text(encoding="utf-8"))
+    for config_key, env_key in CONFIG_ENV_MAP.items():
+        value = _nested_value(payload, config_key)
+        if value is None:
+            continue
+        os.environ.setdefault(env_key, _env_value(value))
+
+
+def _nested_value(payload: dict, path: tuple[str, str]) -> object | None:
+    section = payload.get(path[0])
+    if not isinstance(section, dict):
+        return None
+    return section.get(path[1])
+
+
+def _env_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    return str(value)

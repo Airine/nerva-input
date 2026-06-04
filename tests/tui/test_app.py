@@ -1,11 +1,38 @@
 from best_input_method.tui import BestInputApp
 from best_input_method.baseline import BaselineRuntime
 from best_input_method.baseline.base import BaselineAdapter, BaselineResult
+from best_input_method.tui.tmux import TmuxPane
 
 
 class EmptyBaselineAdapter(BaselineAdapter):
     def decode_pinyin(self, raw: str) -> BaselineResult:
         return BaselineResult(raw=raw, candidates=[], latency_ms=0.0)
+
+
+class FakeTmuxGateway:
+    def __init__(
+        self,
+        panes: list[TmuxPane] | None = None,
+        current_pane_id: str = "%1",
+    ) -> None:
+        self.panes = panes or [
+            TmuxPane("%1", 0, 0, 80, 24, "best-input-method"),
+            TmuxPane("%2", 80, 0, 80, 24, "claude"),
+        ]
+        self.current = current_pane_id
+        self.sent: list[tuple[str, str, bool]] = []
+
+    def current_pane_id(self) -> str:
+        return self.current
+
+    def list_panes(self) -> list[TmuxPane]:
+        return self.panes
+
+    def other_panes(self, panes: list[TmuxPane], current_pane_id: str) -> list[TmuxPane]:
+        return [pane for pane in panes if pane.pane_id != current_pane_id]
+
+    def send_text(self, pane_id: str, text: str, send_enter: bool = False) -> None:
+        self.sent.append((pane_id, text, send_enter))
 
 
 def test_tui_app_constructs():
@@ -146,6 +173,55 @@ async def test_tui_copies_rewrite_with_two_step_shortcut():
         assert "1. 第一个结果" in str(rewrite.content)
         assert "Copy triggered: rewrite 2" in str(model.content)
         assert app.clipboard == "第二个结果"
+
+
+async def test_tui_enter_sends_top_candidate_to_only_other_tmux_pane():
+    tmux = FakeTmuxGateway()
+    app = BestInputApp(
+        tmux_gateway=tmux,
+        tmux_send_enabled=True,
+        tmux_send_enter=False,
+    )
+
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*"wozaixie code review")
+        await pilot.press("enter")
+
+        model = app.query_one("#model")
+        assert tmux.sent == [("%2", "我在写 code review", False)]
+        assert "Sent candidate to %2 claude" in str(model.content)
+
+
+async def test_tui_enter_prompts_for_tmux_target_when_multiple_other_panes():
+    tmux = FakeTmuxGateway(
+        panes=[
+            TmuxPane("%1", 0, 0, 80, 24, "best-input-method"),
+            TmuxPane("%2", 80, 0, 80, 12, "claude"),
+            TmuxPane("%3", 80, 12, 80, 12, "codex"),
+        ]
+    )
+    app = BestInputApp(
+        tmux_gateway=tmux,
+        tmux_send_enabled=True,
+        tmux_send_enter=False,
+    )
+
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*"wozaixie code review")
+        await pilot.press("enter")
+
+        model = app.query_one("#model")
+        assert tmux.sent == []
+        assert "Select tmux target pane" in str(model.content)
+        assert "> %2 claude" in str(model.content)
+
+        await pilot.press("down")
+        await pilot.press("enter")
+
+        assert tmux.sent == [("%3", "我在写 code review", False)]
+        assert "Sent candidate to %3 codex" in str(model.content)
 
 
 async def test_tui_handles_empty_baseline_candidates():

@@ -1,4 +1,5 @@
 from collections.abc import Callable
+import os
 import subprocess
 import sys
 
@@ -13,15 +14,31 @@ from best_input_method.engine import CompositionEngine
 from best_input_method.lexicon import EnglishLexicon
 from best_input_method.llm import DeepSeekClient, DeepSeekReranker
 from best_input_method.rewrite import DeepSeekRewriteProvider
+from best_input_method.tui.tmux import TmuxGateway, TmuxPane
 
 RerankCallable = Callable[[str, list[Candidate], list[Span]], tuple[list[Candidate], str]]
 RewriteProvider = Callable[[str], list[str]]
+TmuxGatewayLike = TmuxGateway
 
 
 class CopyModeInput(Input):
     def on_key(self, event) -> None:
         app = self.app
-        if isinstance(app, BestInputApp) and app.handle_pending_copy_key(event):
+        if not isinstance(app, BestInputApp):
+            return
+
+        if app.handle_tmux_target_key(event):
+            event.prevent_default()
+            event.stop()
+            return
+
+        if event.key == "enter":
+            app.action_send_current()
+            event.prevent_default()
+            event.stop()
+            return
+
+        if app.handle_pending_copy_key(event):
             event.prevent_default()
             event.stop()
 
@@ -33,6 +50,7 @@ class BestInputApp(App):
         ("ctrl+r", "rewrite", "Rewrite"),
         ("ctrl+g", "copy_candidate_mode", "Copy candidate"),
         ("ctrl+o", "copy_rewrite_mode", "Copy rewrite"),
+        ("enter", "send_current", "Send"),
         *[
             Binding(
                 f"ctrl+{index}",
@@ -106,6 +124,9 @@ class BestInputApp(App):
         deepseek_client: DeepSeekClient | None = None,
         reranker: RerankCallable | None = None,
         rewrite_provider: RewriteProvider | None = None,
+        tmux_gateway: TmuxGatewayLike | None = None,
+        tmux_send_enabled: bool | None = None,
+        tmux_send_enter: bool | None = None,
     ) -> None:
         super().__init__()
         self.baseline_runtime = baseline_runtime or create_baseline_runtime()
@@ -114,10 +135,27 @@ class BestInputApp(App):
         self.deepseek_reranker = DeepSeekReranker(self.deepseek_client)
         self.reranker = reranker or self._deepseek_rerank
         self.rewrite_provider = rewrite_provider or DeepSeekRewriteProvider(self.deepseek_client)
+        self.tmux_gateway = tmux_gateway or TmuxGateway()
+        self.tmux_send_enabled = (
+            tmux_send_enabled
+            if tmux_send_enabled is not None
+            else os.environ.get("BEST_INPUT_METHOD_TMUX_SEND", "auto").lower()
+            not in {"0", "false", "no", "off"}
+        )
+        self.tmux_send_enter = (
+            tmux_send_enter
+            if tmux_send_enter is not None
+            else os.environ.get("BEST_INPUT_METHOD_TMUX_ENTER", "0").lower()
+            in {"1", "true", "yes", "on"}
+        )
         self.current_raw = ""
         self.current_candidates: list[Candidate] = []
         self.current_rewrites: list[str] = []
         self.pending_copy_target: str | None = None
+        self.pending_send_text: str | None = None
+        self.pending_send_label: str | None = None
+        self.tmux_target_panes: list[TmuxPane] = []
+        self.tmux_target_index = 0
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -144,9 +182,46 @@ class BestInputApp(App):
         self._render_candidates(event.value)
 
     def on_key(self, event) -> None:
+        if self.handle_tmux_target_key(event):
+            event.prevent_default()
+            event.stop()
+            return
         if self.handle_pending_copy_key(event):
             event.prevent_default()
             event.stop()
+
+    def handle_tmux_target_key(self, event) -> bool:
+        if not self.pending_send_text or not self.tmux_target_panes:
+            return False
+
+        if event.key == "escape":
+            self._clear_pending_tmux_send()
+            self.query_one("#model", Static).update("tmux send cancelled.")
+            return True
+
+        if event.key in {"up", "left"}:
+            self.tmux_target_index = (self.tmux_target_index - 1) % len(
+                self.tmux_target_panes
+            )
+            self._render_tmux_target_picker()
+            return True
+
+        if event.key in {"down", "right"}:
+            self.tmux_target_index = (self.tmux_target_index + 1) % len(
+                self.tmux_target_panes
+            )
+            self._render_tmux_target_picker()
+            return True
+
+        if event.key == "enter":
+            pane = self.tmux_target_panes[self.tmux_target_index]
+            text = self.pending_send_text
+            label = self.pending_send_label or "text"
+            self._clear_pending_tmux_send()
+            self._send_text_to_tmux_pane(pane, text, label)
+            return True
+
+        return True
 
     def handle_pending_copy_key(self, event) -> bool:
         if event.key == "escape" and self.pending_copy_target:
@@ -280,6 +355,48 @@ class BestInputApp(App):
 
         rewrite_widget.update(f"Accept skipped: no rewrite {index}.")
 
+    def action_send_current(self) -> None:
+        item = self._current_send_item()
+        if not item:
+            self.query_one("#model", Static).update("Send skipped: no candidate.")
+            return
+        label, text = item
+
+        if not self.tmux_send_enabled:
+            copy_status = self._copy_to_system_clipboard(text)
+            self.query_one("#model", Static).update(
+                f"tmux send disabled; copied {label} -> {copy_status}\n{text}"
+            )
+            return
+
+        try:
+            current_pane_id = self.tmux_gateway.current_pane_id()
+            panes = self.tmux_gateway.list_panes()
+            other_panes = self.tmux_gateway.other_panes(panes, current_pane_id)
+        except Exception as exc:
+            copy_status = self._copy_to_system_clipboard(text)
+            self.query_one("#model", Static).update(
+                f"tmux unavailable; copied {label} -> {copy_status}\n{exc}"
+            )
+            return
+
+        if not other_panes:
+            copy_status = self._copy_to_system_clipboard(text)
+            self.query_one("#model", Static).update(
+                f"No other tmux pane; copied {label} -> {copy_status}\n{text}"
+            )
+            return
+
+        if len(other_panes) == 1:
+            self._send_text_to_tmux_pane(other_panes[0], text, label)
+            return
+
+        self.pending_send_text = text
+        self.pending_send_label = label
+        self.tmux_target_panes = other_panes
+        self.tmux_target_index = 0
+        self._render_tmux_target_picker()
+
     def _copy_to_system_clipboard(self, text: str) -> str:
         self.copy_to_clipboard(text)
         if sys.platform != "darwin":
@@ -299,6 +416,45 @@ class BestInputApp(App):
         self.query_one("#model", Static).update(
             f"Copy triggered: {label} -> {copy_status}\n{text}"
         )
+
+    def _current_send_item(self) -> tuple[str, str] | None:
+        if self.current_rewrites:
+            return ("rewrite", self.current_rewrites[0])
+        if self.current_candidates:
+            return ("candidate", self.current_candidates[0].text)
+        return None
+
+    def _send_text_to_tmux_pane(self, pane: TmuxPane, text: str, label: str) -> None:
+        try:
+            self.tmux_gateway.send_text(
+                pane.pane_id,
+                text,
+                send_enter=self.tmux_send_enter,
+            )
+        except Exception as exc:
+            copy_status = self._copy_to_system_clipboard(text)
+            self.query_one("#model", Static).update(
+                f"tmux send failed; copied {label} -> {copy_status}\n{exc}"
+            )
+            return
+
+        enter_status = " + Enter" if self.tmux_send_enter else ""
+        self.query_one("#model", Static).update(
+            f"Sent {label} to {pane.pane_id} {pane.command}{enter_status}\n{text}"
+        )
+
+    def _render_tmux_target_picker(self) -> None:
+        lines = ["Select tmux target pane. Arrows move; Enter sends; Esc cancels."]
+        for index, pane in enumerate(self.tmux_target_panes):
+            marker = ">" if index == self.tmux_target_index else " "
+            lines.append(f"{marker} {pane.label}")
+        self.query_one("#model", Static).update("\n".join(lines))
+
+    def _clear_pending_tmux_send(self) -> None:
+        self.pending_send_text = None
+        self.pending_send_label = None
+        self.tmux_target_panes = []
+        self.tmux_target_index = 0
 
     def _deepseek_rerank(
         self,

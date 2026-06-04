@@ -6,7 +6,7 @@ TUI prototype for a bilingual Chinese-English input method experiment.
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m best_input_method
+bim
 ```
 
 Type examples:
@@ -23,8 +23,66 @@ Key bindings:
 
 - `Ctrl+L`: rerank current candidates with DeepSeek.
 - `Ctrl+R`: explicitly rewrite the current top candidate with DeepSeek.
-- `Alt+1`..`Alt+9`: accept the numbered rewrite candidate, or the numbered local candidate when no rewrite is active.
+- `Enter`: send the current top rewrite or candidate to the target tmux pane when running inside tmux.
+- `Ctrl+G`, then `1`..`9`: copy the numbered local candidate.
+- `Ctrl+O`, then `1`..`9`: copy the numbered rewrite candidate.
 - `Ctrl+Q`: quit.
+
+## CLI App Config
+
+The installable CLI command is `bim`. The longer `best-input-method` command remains
+available as an alias.
+
+Initialize app-local config:
+
+```bash
+bim config init
+```
+
+This creates:
+
+```text
+~/.bim/config.toml
+~/.bim/env
+```
+
+`~/.bim/config.toml` stores normal app settings:
+
+```toml
+[deepseek]
+base_url = "https://api.deepseek.com"
+model = "deepseek-v4-flash"
+timeout_seconds = 10
+
+[baseline]
+type = "rime"
+rime_command = "/absolute/path/to/best-input-rime-bridge"
+rime_schema = "luna_pinyin_simp"
+
+[tmux]
+send = true
+enter = false
+
+[service]
+host = "127.0.0.1"
+port = 8765
+```
+
+`~/.bim/env` stores secrets and local env-style overrides:
+
+```bash
+DEEPSEEK_API_KEY=sk-...
+```
+
+Real shell environment variables still have highest priority, then `~/.bim/env`,
+then `~/.bim/config.toml`, then code defaults.
+
+tmux integration:
+
+- If the tmux window has exactly two panes, `Enter` sends directly to the other pane.
+- If the tmux window has more than two panes, `Enter` opens a target pane picker. Use arrow keys to select a pane, then press `Enter` again to send.
+- `BEST_INPUT_METHOD_TMUX_SEND=0` disables tmux send and falls back to clipboard copy.
+- `BEST_INPUT_METHOD_TMUX_ENTER=1` sends an additional Enter key after the text.
 
 ## Evaluate
 
@@ -63,7 +121,7 @@ The LLM connector uses DeepSeek's OpenAI-compatible Chat Completions API.
 export DEEPSEEK_API_KEY="..."
 export DEEPSEEK_MODEL="deepseek-v4-flash"
 export DEEPSEEK_BASE_URL="https://api.deepseek.com"
-python -m best_input_method
+bim
 ```
 
 `deepseek-v4-flash` is the default model. Thinking mode is disabled in requests because input-method reranking and rewrite do not need chain-of-thought reasoning.
@@ -100,7 +158,7 @@ Enable it with:
 export BEST_INPUT_METHOD_BASELINE="rime"
 export BEST_INPUT_METHOD_RIME_COMMAND="$PWD/tools/rime_bridge/build/best-input-rime-bridge"
 export BEST_INPUT_METHOD_RIME_SCHEMA="luna_pinyin_simp"
-python -m best_input_method
+bim
 ```
 
 If no bridge is configured or available, the app falls back to `MockBaselineAdapter` and shows that status in the TUI.

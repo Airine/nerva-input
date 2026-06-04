@@ -19,6 +19,7 @@ dev = [
 ]
 
 [project.scripts]
+bim = "best_input_method.__main__:main"
 best-input-method = "best_input_method.__main__:main"
 
 [tool.pytest.ini_options]
