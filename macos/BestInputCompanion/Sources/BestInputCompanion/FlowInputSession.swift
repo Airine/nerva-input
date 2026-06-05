@@ -8,6 +8,7 @@ protocol FlowInputEngine {
 @MainActor
 protocol FlowInputPresenting: AnyObject {
     func show(placement: FlowPlacement)
+    func hide()
     func updateRawText(_ text: String)
     func updateDecodeCandidates(_ candidates: [EngineCandidate])
     func updateRewriteCandidates(_ candidates: [EngineCandidate])
@@ -22,6 +23,7 @@ final class FlowInputSession {
 
     private let engine: FlowInputEngine
     private weak var presenter: FlowInputPresenting?
+    private let inserter: FlowTextInserting
     private let decodeDebounceNanoseconds: UInt64
     private var decodeTask: Task<Void, Never>?
 
@@ -34,10 +36,12 @@ final class FlowInputSession {
     init(
         engine: FlowInputEngine,
         presenter: FlowInputPresenting,
+        inserter: FlowTextInserting,
         decodeDebounceNanoseconds: UInt64 = 100_000_000
     ) {
         self.engine = engine
         self.presenter = presenter
+        self.inserter = inserter
         self.decodeDebounceNanoseconds = decodeDebounceNanoseconds
     }
 
@@ -98,6 +102,66 @@ final class FlowInputSession {
             rewriteCandidates = []
             presenter?.updateRewriteCandidates([])
         }
+    }
+
+    func submitTopCandidate() async {
+        await submitCandidate(number: 1)
+    }
+
+    func submitCandidate(number: Int) async {
+        guard number >= 1, let selectedFocusSnapshot else {
+            return
+        }
+
+        guard let text = candidateText(number: number), !text.isEmpty else {
+            return
+        }
+
+        do {
+            try await inserter.insert(text, into: selectedFocusSnapshot)
+            finishSuccessfulInsertion()
+        } catch {
+            return
+        }
+    }
+
+    func cancel() {
+        clearState()
+        presenter?.hide()
+    }
+
+    private func candidateText(number: Int) -> String? {
+        let index = number - 1
+
+        switch activeGroup {
+        case .decode:
+            if decodeCandidates.indices.contains(index) {
+                return decodeCandidates[index].text
+            }
+        case .rewrite:
+            if rewriteCandidates.indices.contains(index) {
+                return rewriteCandidates[index].text
+            }
+        }
+
+        return number == 1 ? rawInput : nil
+    }
+
+    private func finishSuccessfulInsertion() {
+        clearState()
+        presenter?.hide()
+    }
+
+    private func clearState() {
+        decodeTask?.cancel()
+        rawInput = ""
+        activeGroup = .decode
+        decodeCandidates = []
+        rewriteCandidates = []
+        selectedFocusSnapshot = nil
+        presenter?.updateRawText("")
+        presenter?.updateDecodeCandidates([])
+        presenter?.updateRewriteCandidates([])
     }
 
     private func scheduleDecode(for raw: String) {

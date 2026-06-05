@@ -16,6 +16,7 @@ final class FlowInputSessionTests: XCTestCase {
         let session = FlowInputSession(
             engine: engine,
             presenter: presenter,
+            inserter: FakeInserter(),
             decodeDebounceNanoseconds: 0
         )
 
@@ -41,6 +42,7 @@ final class FlowInputSessionTests: XCTestCase {
         let session = FlowInputSession(
             engine: engine,
             presenter: presenter,
+            inserter: FakeInserter(),
             decodeDebounceNanoseconds: 0
         )
 
@@ -91,6 +93,7 @@ final class FlowInputSessionTests: XCTestCase {
         let session = FlowInputSession(
             engine: engine,
             presenter: presenter,
+            inserter: FakeInserter(),
             decodeDebounceNanoseconds: 0
         )
 
@@ -119,6 +122,7 @@ final class FlowInputSessionTests: XCTestCase {
         let session = FlowInputSession(
             engine: engine,
             presenter: presenter,
+            inserter: FakeInserter(),
             decodeDebounceNanoseconds: 0
         )
 
@@ -129,6 +133,158 @@ final class FlowInputSessionTests: XCTestCase {
 
         XCTAssertEqual(presenter.decodeCandidateUpdates.last, decodeCandidates)
         XCTAssertEqual(presenter.rewriteCandidateUpdates.last, [])
+    }
+
+    func testSubmitTopDecodeCandidateInsertsIntoSelectedFocusSnapshotAndHidesPresenter() async {
+        let decodeCandidates = [
+            EngineCandidate(text: "你好世界", source: "decode", score: 0.9),
+            EngineCandidate(text: "你好", source: "decode", score: 0.7)
+        ]
+        let engine = FakeEngine()
+        engine.decodeHandler = { _ in
+            DecodeResponse(candidates: decodeCandidates, latencyMs: nil, status: "ok")
+        }
+        let presenter = FakePresenter()
+        let inserter = FakeInserter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: inserter,
+            decodeDebounceNanoseconds: 0
+        )
+        let focusSnapshot = FocusSnapshot(appPID: 42, focusedFrame: CGRect(x: 10, y: 20, width: 300, height: 40))
+
+        session.start(focusSnapshot: focusSnapshot, placement: FlowPlacement(edge: .bottom, expansion: .up))
+        session.updateRawInput("ni hao shi jie")
+        await presenter.waitForDecodeCandidates(count: 2)
+        await session.submitTopCandidate()
+
+        XCTAssertEqual(inserter.insertions, [FakeInsertion(text: "你好世界", snapshot: focusSnapshot)])
+        XCTAssertEqual(presenter.hideCallCount, 1)
+        XCTAssertEqual(session.rawInput, "")
+        XCTAssertEqual(session.decodeCandidates, [])
+        XCTAssertEqual(session.rewriteCandidates, [])
+    }
+
+    func testSubmitTopRewriteCandidateUsesActiveRewriteGroup() async {
+        let decodeCandidates = [
+            EngineCandidate(text: "我想要更好的输入", source: "decode", score: 0.9)
+        ]
+        let rewriteCandidates = [
+            EngineCandidate(text: "我希望输入体验更好。", source: "rewrite", score: 0.8),
+            EngineCandidate(text: "让输入体验更顺手。", source: "rewrite", score: 0.7)
+        ]
+        let engine = FakeEngine()
+        engine.decodeHandler = { _ in
+            DecodeResponse(candidates: decodeCandidates, latencyMs: nil, status: "ok")
+        }
+        engine.rewriteHandler = { _ in
+            RewriteResponse(candidates: rewriteCandidates)
+        }
+        let presenter = FakePresenter()
+        let inserter = FakeInserter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: inserter,
+            decodeDebounceNanoseconds: 0
+        )
+        let focusSnapshot = FocusSnapshot(appPID: 43, focusedFrame: nil)
+
+        session.start(focusSnapshot: focusSnapshot, placement: FlowPlacement(edge: .bottom, expansion: .up))
+        session.updateRawInput("wo xiang yao geng hao de shu ru")
+        await presenter.waitForDecodeCandidates(count: 2)
+        await session.requestRewrite()
+        await session.submitTopCandidate()
+
+        XCTAssertEqual(inserter.insertions, [FakeInsertion(text: "我希望输入体验更好。", snapshot: focusSnapshot)])
+        XCTAssertEqual(presenter.hideCallCount, 1)
+    }
+
+    func testSubmitNumberedDecodeCandidateInsertsRequestedCandidate() async {
+        let decodeCandidates = [
+            EngineCandidate(text: "第一个", source: "decode", score: 0.9),
+            EngineCandidate(text: "第二个", source: "decode", score: 0.8),
+            EngineCandidate(text: "第三个", source: "decode", score: 0.7)
+        ]
+        let engine = FakeEngine()
+        engine.decodeHandler = { _ in
+            DecodeResponse(candidates: decodeCandidates, latencyMs: nil, status: "ok")
+        }
+        let presenter = FakePresenter()
+        let inserter = FakeInserter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: inserter,
+            decodeDebounceNanoseconds: 0
+        )
+        let focusSnapshot = FocusSnapshot(appPID: 44, focusedFrame: nil)
+
+        session.start(focusSnapshot: focusSnapshot, placement: FlowPlacement(edge: .bottom, expansion: .up))
+        session.updateRawInput("di san ge")
+        await presenter.waitForDecodeCandidates(count: 2)
+        await session.submitCandidate(number: 3)
+
+        XCTAssertEqual(inserter.insertions, [FakeInsertion(text: "第三个", snapshot: focusSnapshot)])
+        XCTAssertEqual(presenter.hideCallCount, 1)
+    }
+
+    func testCancelHidesPresenterAndDoesNotInsert() {
+        let presenter = FakePresenter()
+        let inserter = FakeInserter()
+        let session = FlowInputSession(
+            engine: FakeEngine(),
+            presenter: presenter,
+            inserter: inserter,
+            decodeDebounceNanoseconds: 0
+        )
+
+        session.start(
+            focusSnapshot: FocusSnapshot(appPID: 45, focusedFrame: nil),
+            placement: FlowPlacement(edge: .bottom, expansion: .up),
+            initialRawInput: "cancel me"
+        )
+        session.cancel()
+
+        XCTAssertEqual(inserter.insertions, [])
+        XCTAssertEqual(presenter.hideCallCount, 1)
+        XCTAssertEqual(session.rawInput, "")
+        XCTAssertEqual(session.decodeCandidates, [])
+        XCTAssertEqual(session.rewriteCandidates, [])
+        XCTAssertNil(session.selectedFocusSnapshot)
+    }
+
+    func testInsertionFailureKeepsOverlayVisibleAndCandidatesAvailable() async {
+        let decodeCandidates = [
+            EngineCandidate(text: "保留候选", source: "decode", score: 0.9)
+        ]
+        let engine = FakeEngine()
+        engine.decodeHandler = { _ in
+            DecodeResponse(candidates: decodeCandidates, latencyMs: nil, status: "ok")
+        }
+        let presenter = FakePresenter()
+        let inserter = FakeInserter()
+        inserter.error = FakeError.insertFailed
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: inserter,
+            decodeDebounceNanoseconds: 0
+        )
+
+        session.start(
+            focusSnapshot: FocusSnapshot(appPID: 46, focusedFrame: nil),
+            placement: FlowPlacement(edge: .bottom, expansion: .up)
+        )
+        session.updateRawInput("bao liu hou xuan")
+        await presenter.waitForDecodeCandidates(count: 2)
+        await session.submitTopCandidate()
+
+        XCTAssertEqual(inserter.insertions, [])
+        XCTAssertEqual(presenter.hideCallCount, 0)
+        XCTAssertEqual(session.rawInput, "bao liu hou xuan")
+        XCTAssertEqual(session.decodeCandidates, decodeCandidates)
     }
 
     private func waitForContinuationCount(
@@ -146,6 +302,18 @@ final class FlowInputSessionTests: XCTestCase {
 
 private enum FakeError: Error {
     case rewriteFailed
+    case insertFailed
+}
+
+private struct FakeInsertion: Equatable {
+    let text: String
+    let snapshot: FocusSnapshot
+
+    static func == (lhs: FakeInsertion, rhs: FakeInsertion) -> Bool {
+        lhs.text == rhs.text
+            && lhs.snapshot.appPID == rhs.snapshot.appPID
+            && lhs.snapshot.focusedFrame == rhs.snapshot.focusedFrame
+    }
 }
 
 private final class FakeEngine: FlowInputEngine {
@@ -171,9 +339,14 @@ private final class FakePresenter: FlowInputPresenting {
     var decodeCandidateUpdates: [[EngineCandidate]] = []
     var rewriteCandidateUpdates: [[EngineCandidate]] = []
     var placements: [FlowPlacement] = []
+    var hideCallCount = 0
 
     func show(placement: FlowPlacement) {
         placements.append(placement)
+    }
+
+    func hide() {
+        hideCallCount += 1
     }
 
     func updateRawText(_ text: String) {
@@ -193,5 +366,18 @@ private final class FakePresenter: FlowInputPresenting {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertGreaterThanOrEqual(decodeCandidateUpdates.count, count, file: file, line: line)
+    }
+}
+
+private final class FakeInserter: FlowTextInserting {
+    var insertions: [FakeInsertion] = []
+    var error: Error?
+
+    func insert(_ text: String, into snapshot: FocusSnapshot) async throws {
+        if let error {
+            throw error
+        }
+
+        insertions.append(FakeInsertion(text: text, snapshot: snapshot))
     }
 }

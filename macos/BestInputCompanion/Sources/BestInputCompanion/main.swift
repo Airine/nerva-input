@@ -5,11 +5,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let flowBar = FlowBarWindowController()
     private let engineClient = EngineClient()
     private let focusReader = AccessibilityFocusReader()
+    private let insertionAdapter = InsertionAdapter()
     private var globalHotkey: GlobalHotkey?
     @MainActor
     private lazy var flowInputSession = FlowInputSession(
         engine: engineClient,
-        presenter: flowBar
+        presenter: flowBar,
+        inserter: insertionAdapter
     )
 
     @MainActor
@@ -23,6 +25,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         flowBar.onRewriteRequested = { [weak self] in
             Task { @MainActor [weak self] in
                 await self?.flowInputSession.requestRewrite()
+            }
+        }
+        flowBar.onSubmitTopCandidate = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.flowInputSession.submitTopCandidate()
+            }
+        }
+        flowBar.onSubmitCandidate = { [weak self] number in
+            Task { @MainActor [weak self] in
+                await self?.flowInputSession.submitCandidate(number: number)
+            }
+        }
+        flowBar.onCancel = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.flowInputSession.cancel()
             }
         }
 

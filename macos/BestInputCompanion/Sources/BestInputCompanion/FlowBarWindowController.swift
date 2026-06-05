@@ -3,6 +3,9 @@ import AppKit
 final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
     var onRawTextChanged: ((String) -> Void)?
     var onRewriteRequested: (() -> Void)?
+    var onSubmitTopCandidate: (() -> Void)?
+    var onSubmitCandidate: ((Int) -> Void)?
+    var onCancel: (() -> Void)?
 
     private let rawTextField = FlowRawTextField()
     private let decodeStack = NSStackView()
@@ -28,6 +31,15 @@ final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
         panel.contentView = makeContentView()
         rawTextField.onCommandEnter = { [weak self] in
             self?.onRewriteRequested?()
+        }
+        rawTextField.onEnter = { [weak self] in
+            self?.onSubmitTopCandidate?()
+        }
+        rawTextField.onEscape = { [weak self] in
+            self?.onCancel?()
+        }
+        rawTextField.onNumber = { [weak self] number in
+            self?.onSubmitCandidate?(number)
         }
         NotificationCenter.default.addObserver(
             self,
@@ -265,11 +277,30 @@ private final class FlowBarPanel: NSPanel {
 
 private final class FlowRawTextField: NSTextField {
     var onCommandEnter: (() -> Void)?
+    var onEnter: (() -> Void)?
+    var onEscape: (() -> Void)?
+    var onNumber: ((Int) -> Void)?
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command), event.keyCode == 36 {
             onCommandEnter?()
+            return
+        }
+
+        if flags.isEmpty, event.keyCode == 36 {
+            onEnter?()
+            return
+        }
+
+        if flags.isEmpty, event.keyCode == 53 {
+            onEscape?()
+            return
+        }
+
+        if flags.isEmpty, let characters = event.charactersIgnoringModifiers, characters.count == 1,
+           let number = Int(characters), (1...5).contains(number) {
+            onNumber?(number)
             return
         }
 
