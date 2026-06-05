@@ -1,12 +1,30 @@
 import AppKit
+import Carbon
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let flowBar = FlowBarWindowController()
     private let focusReader = AccessibilityFocusReader()
+    private var globalHotkey: GlobalHotkey?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        let optionSpaceHotkey = GlobalHotkey(
+            keyCode: 49,
+            modifiers: UInt32(optionKey)
+        ) { [weak self] in
+            self?.showSampleFlowBar()
+        }
+        globalHotkey = optionSpaceHotkey
+
+        do {
+            try optionSpaceHotkey.register()
+        } catch {
+            print("Unable to register Option+Space hotkey: \(error.localizedDescription)")
+        }
+    }
+
+    private func showSampleFlowBar() {
         flowBar.updateRawText("wo xiang yao yi ge geng hao de shu ru ti yan")
         flowBar.updateDecodeCandidates([
             EngineCandidate(text: "我想要一个更好的输入体验", source: "decode", score: 0.97),
