@@ -29,6 +29,9 @@ final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
 
         super.init(window: panel)
 
+        panel.onKeyDown = { [weak self] event in
+            self?.handleFlowKeyDown(event) ?? false
+        }
         panel.contentView = makeContentView()
         rawTextField.onCommandEnter = { [weak self] in
             self?.onRewriteRequested?()
@@ -107,6 +110,39 @@ final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
 
     @objc private func rawTextDidChange(_ notification: Notification) {
         onRawTextChanged?(rawTextField.stringValue)
+    }
+
+    private func handleFlowKeyDown(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+
+        if event.keyCode == 53 {
+            onCancel?()
+            return true
+        }
+
+        if event.keyCode == 36 {
+            if flags.contains(.command) {
+                onRewriteRequested?()
+            } else if flags.isEmpty {
+                onSubmitTopCandidate?()
+            } else {
+                return false
+            }
+            return true
+        }
+
+        if flags.isEmpty, event.keyCode == 48 {
+            onToggleGroup?()
+            return true
+        }
+
+        if flags.isEmpty, let characters = event.charactersIgnoringModifiers, characters.count == 1,
+           let number = Int(characters), (1...5).contains(number) {
+            onSubmitCandidate?(number)
+            return true
+        }
+
+        return false
     }
 
     private func makeContentView() -> NSView {
@@ -275,8 +311,18 @@ final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
 }
 
 private final class FlowBarPanel: NSPanel {
+    var onKeyDown: ((NSEvent) -> Bool)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, onKeyDown?(event) == true {
+            return
+        }
+
+        super.sendEvent(event)
+    }
 }
 
 private final class FlowRawTextField: NSTextField {
