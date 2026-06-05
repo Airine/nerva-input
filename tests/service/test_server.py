@@ -30,6 +30,11 @@ class RaisingBaselineAdapter(BaselineAdapter):
         raise RuntimeError("baseline failed")
 
 
+class RaisingRewriteProvider:
+    def __call__(self, text: str) -> list[str]:
+        raise RuntimeError("rewrite failed")
+
+
 def test_health_returns_ok():
     service = EngineService.for_test()
 
@@ -118,6 +123,55 @@ def test_decode_limits_candidates_from_options():
 
     assert status == 200
     assert [candidate["text"] for candidate in payload["candidates"]] == ["你"]
+
+
+def test_rewrite_uses_rewrite_engine():
+    service = EngineService.for_test(
+        rewrite_provider=lambda text: [text.replace("weird", "奇怪")]
+    )
+    body = json.dumps(
+        {"text": "我在写 code review，感觉这个实现有点 weird"}
+    ).encode()
+
+    status, payload = service.handle("POST", "/rewrite", body)
+
+    assert status == 200
+    assert set(payload) == {"candidates", "latency_ms", "status"}
+    assert payload["status"] == "ok"
+    candidate = payload["candidates"][0]
+    assert candidate["text"] == "我在写 code review，感觉这个实现有点 奇怪"
+    assert candidate["source"] == "rewrite"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"{",
+        b"[]",
+        json.dumps({"text": "ni", "extra": 1}).encode(),
+        json.dumps({"raw": "ni"}).encode(),
+    ],
+)
+def test_rewrite_rejects_bad_request_bodies(body: bytes):
+    service = EngineService.for_test()
+
+    status, payload = service.handle("POST", "/rewrite", body)
+
+    assert status == 400
+    assert payload["status"] == "bad_request"
+
+
+def test_rewrite_returns_error_response_when_provider_raises():
+    service = EngineService.for_test(rewrite_provider=RaisingRewriteProvider())
+    body = json.dumps({"text": "ni"}).encode()
+
+    status, payload = service.handle("POST", "/rewrite", body)
+
+    assert status == 500
+    assert payload["status"] == "error"
+    assert payload["candidates"] == []
+    assert "latency_ms" in payload
 
 
 def test_unknown_route_returns_not_found():

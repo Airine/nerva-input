@@ -1,13 +1,21 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import perf_counter
+from collections.abc import Callable
 
 from pydantic import ValidationError
 
 from best_input_method.baseline import BaselineAdapter, MockBaselineAdapter
 from best_input_method.engine import CompositionEngine
 from best_input_method.lexicon import EnglishLexicon
-from best_input_method.service.models import DecodeRequest, DecodeResponse
+from best_input_method.llm import DeepSeekClient
+from best_input_method.rewrite import DeepSeekRewriteProvider, RewriteEngine
+from best_input_method.service.models import (
+    DecodeRequest,
+    DecodeResponse,
+    RewriteRequest,
+    RewriteResponse,
+)
 
 
 class EngineService:
@@ -15,20 +23,26 @@ class EngineService:
         self,
         baseline: BaselineAdapter,
         lexicon: EnglishLexicon,
+        rewrite_provider: Callable[[str], list[str]] | None = None,
         baseline_name: str = "mock",
     ) -> None:
         self.baseline_name = baseline_name
         self.engine = CompositionEngine(baseline, lexicon)
+        self.rewrite_engine = RewriteEngine(
+            rewrite_provider or DeepSeekRewriteProvider(DeepSeekClient())
+        )
 
     @classmethod
     def for_test(
         cls,
         baseline: BaselineAdapter | None = None,
         lexicon: EnglishLexicon | None = None,
+        rewrite_provider: Callable[[str], list[str]] | None = None,
     ) -> "EngineService":
         return cls(
             baseline=baseline or MockBaselineAdapter(),
             lexicon=lexicon or EnglishLexicon.default(),
+            rewrite_provider=rewrite_provider,
             baseline_name="mock",
         )
 
@@ -38,6 +52,9 @@ class EngineService:
 
         if method == "POST" and path == "/decode":
             return self._handle_decode(body)
+
+        if method == "POST" and path == "/rewrite":
+            return self._handle_rewrite(body)
 
         return 404, {"status": "not_found"}
 
@@ -65,6 +82,36 @@ class EngineService:
 
         latency_ms = (perf_counter() - start) * 1000
         response = DecodeResponse(
+            candidates=candidate_payloads,
+            latency_ms=latency_ms,
+            status="ok",
+        )
+
+        return 200, response.model_dump(mode="json")
+
+    def _handle_rewrite(self, body: bytes) -> tuple[int, dict]:
+        try:
+            request = RewriteRequest.model_validate_json(body)
+        except ValidationError:
+            return 400, {"status": "bad_request"}
+
+        start = perf_counter()
+        try:
+            candidates = self.rewrite_engine.rewrite(request.text)
+            candidate_payloads = [
+                candidate.model_dump(mode="json") for candidate in candidates[:5]
+            ]
+        except Exception:
+            latency_ms = (perf_counter() - start) * 1000
+            response = RewriteResponse(
+                candidates=[],
+                latency_ms=latency_ms,
+                status="error",
+            )
+            return 500, response.model_dump(mode="json")
+
+        latency_ms = (perf_counter() - start) * 1000
+        response = RewriteResponse(
             candidates=candidate_payloads,
             latency_ms=latency_ms,
             status="ok",

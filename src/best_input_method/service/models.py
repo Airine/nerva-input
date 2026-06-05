@@ -31,3 +31,17 @@ class DecodeResponse(BaseModel):
     candidates: list[dict]
     latency_ms: float
     status: str = "ok"
+
+
+class RewriteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+
+
+class RewriteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    candidates: list[dict]
+    latency_ms: float
+    status: str = "ok"
