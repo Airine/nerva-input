@@ -39,3 +39,11 @@ def test_default_lexicon_protects_rerank_rewrite_and_token():
     matches = lexicon.find_matches("rerank he rewrite yegengfei token")
 
     assert [match.raw for match in matches] == ["rerank", "rewrite", "token"]
+
+
+def test_default_lexicon_protects_flow_companion_terms():
+    lexicon = EnglishLexicon.default()
+
+    matches = lexicon.find_matches("yuanyinshi companion xianzaishihoutaichangzhu flow")
+
+    assert [match.raw for match in matches] == ["companion", "flow"]

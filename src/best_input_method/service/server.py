@@ -5,7 +5,12 @@ from collections.abc import Callable
 
 from pydantic import ValidationError
 
-from best_input_method.baseline import BaselineAdapter, MockBaselineAdapter
+from best_input_method.baseline import (
+    BaselineAdapter,
+    BaselineRuntime,
+    MockBaselineAdapter,
+    create_baseline_runtime,
+)
 from best_input_method.engine import CompositionEngine
 from best_input_method.lexicon import EnglishLexicon
 from best_input_method.llm import DeepSeekClient
@@ -44,6 +49,21 @@ class EngineService:
             lexicon=lexicon or EnglishLexicon.default(),
             rewrite_provider=rewrite_provider,
             baseline_name="mock",
+        )
+
+    @classmethod
+    def from_runtime(
+        cls,
+        runtime: BaselineRuntime | None = None,
+        lexicon: EnglishLexicon | None = None,
+        rewrite_provider: Callable[[str], list[str]] | None = None,
+    ) -> "EngineService":
+        runtime = runtime or create_baseline_runtime()
+        return cls(
+            baseline=runtime.adapter,
+            lexicon=lexicon or EnglishLexicon.default(),
+            rewrite_provider=rewrite_provider,
+            baseline_name=runtime.name,
         )
 
     def handle(self, method: str, path: str, body: bytes) -> tuple[int, dict]:
@@ -139,8 +159,9 @@ def _parse_content_length(header_value: str | None) -> int | None:
 def make_http_server(
     host: str = "127.0.0.1",
     port: int = 8765,
+    service: EngineService | None = None,
 ) -> ThreadingHTTPServer:
-    service = EngineService.for_test()
+    service = service or EngineService.from_runtime()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:

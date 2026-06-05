@@ -161,3 +161,19 @@ def test_decodes_long_sentence_condition_without_wrong_yichang_candidate():
         candidates[0].text
         == "接下来做性能优化 为什么 句子一长，打字的时候或者删除的时候就会卡顿"
     )
+
+
+def test_decodes_rime_backed_flow_sentence_with_companion_protected():
+    engine = CompositionEngine(
+        MappingBaselineAdapter(
+            {
+                "yuanyinshi": "原因是",
+                "xianzaishihoutaichangzhu": "现在是后台常驻",
+            }
+        ),
+        EnglishLexicon.default(),
+    )
+
+    candidates = engine.decode("yuanyinshi companion xianzaishihoutaichangzhu")
+
+    assert candidates[0].text == "原因是 companion 现在是后台常驻"

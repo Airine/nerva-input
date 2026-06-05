@@ -3,6 +3,7 @@ import json
 import pytest
 
 from best_input_method.baseline import (
+    BaselineRuntime,
     BaselineAdapter,
     BaselineResult,
     MockBaselineAdapter,
@@ -43,6 +44,20 @@ def test_health_returns_ok():
     assert status == 200
     assert payload["status"] == "ok"
     assert payload["baseline"] == "mock"
+
+
+def test_service_can_be_created_from_selected_baseline_runtime():
+    runtime = BaselineRuntime(
+        adapter=MockBaselineAdapter(),
+        name="rime",
+        status="Rime baseline connected.",
+    )
+    service = EngineService.from_runtime(runtime=runtime)
+
+    status, payload = service.handle("GET", "/health", b"")
+
+    assert status == 200
+    assert payload["baseline"] == "rime"
 
 
 def test_decode_uses_composition_engine():

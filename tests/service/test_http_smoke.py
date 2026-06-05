@@ -3,10 +3,12 @@ import threading
 from http.client import HTTPConnection
 
 from best_input_method.service.server import make_http_server
+from best_input_method.service.server import EngineService
 
 
 def test_http_decode_endpoint():
-    with make_http_server(host="127.0.0.1", port=0) as server:
+    service = EngineService.for_test()
+    with make_http_server(host="127.0.0.1", port=0, service=service) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         host, port = server.server_address
