@@ -5,6 +5,7 @@ final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
     var onRewriteRequested: (() -> Void)?
     var onSubmitTopCandidate: (() -> Void)?
     var onSubmitCandidate: ((Int) -> Void)?
+    var onToggleGroup: (() -> Void)?
     var onCancel: (() -> Void)?
 
     private let rawTextField = FlowRawTextField()
@@ -40,6 +41,9 @@ final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
         }
         rawTextField.onNumber = { [weak self] number in
             self?.onSubmitCandidate?(number)
+        }
+        rawTextField.onTab = { [weak self] in
+            self?.onToggleGroup?()
         }
         NotificationCenter.default.addObserver(
             self,
@@ -280,6 +284,7 @@ private final class FlowRawTextField: NSTextField {
     var onEnter: (() -> Void)?
     var onEscape: (() -> Void)?
     var onNumber: ((Int) -> Void)?
+    var onTab: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -295,6 +300,11 @@ private final class FlowRawTextField: NSTextField {
 
         if flags.isEmpty, event.keyCode == 53 {
             onEscape?()
+            return
+        }
+
+        if flags.isEmpty, event.keyCode == 48 {
+            onTab?()
             return
         }
 

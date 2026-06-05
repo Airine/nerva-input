@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         flowBar.onRewriteRequested = { [weak self] in
             Task { @MainActor [weak self] in
-                await self?.flowInputSession.requestRewrite()
+                await self?.flowInputSession.handleCommandEnter()
             }
         }
         flowBar.onSubmitTopCandidate = { [weak self] in
@@ -35,6 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         flowBar.onSubmitCandidate = { [weak self] number in
             Task { @MainActor [weak self] in
                 await self?.flowInputSession.submitCandidate(number: number)
+            }
+        }
+        flowBar.onToggleGroup = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.flowInputSession.toggleActiveGroup()
             }
         }
         flowBar.onCancel = { [weak self] in
@@ -62,7 +67,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func startFlowInputSession() {
+        guard focusReader.hasPermission() else {
+            focusReader.requestPermission()
+            print("Best Input needs Accessibility permission before starting Flow Bar.")
+            return
+        }
+
         let focusSnapshot = focusReader.capture()
+        guard focusSnapshot.appPID != nil else {
+            print("Best Input could not capture the focused app; Flow Bar was not started.")
+            return
+        }
+
         let screenFrame = NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? .zero
         let placement = FlowPlacement.decide(
             screenFrame: screenFrame,

@@ -26,6 +26,8 @@ final class FlowInputSession {
     private let inserter: FlowTextInserting
     private let decodeDebounceNanoseconds: UInt64
     private var decodeTask: Task<Void, Never>?
+    private var stateVersion = 0
+    private var rewriteRequestID = 0
 
     private(set) var rawInput = ""
     private(set) var activeGroup: ActiveGroup = .decode
@@ -50,6 +52,7 @@ final class FlowInputSession {
     }
 
     func start(focusSnapshot: FocusSnapshot, placement: FlowPlacement, initialRawInput: String = "") {
+        advanceStateVersion()
         selectedFocusSnapshot = focusSnapshot
         decodeTask?.cancel()
         rawInput = ""
@@ -67,6 +70,7 @@ final class FlowInputSession {
     }
 
     func updateRawInput(_ text: String) {
+        advanceStateVersion()
         rawInput = text
         activeGroup = .decode
         decodeTask?.cancel()
@@ -92,15 +96,43 @@ final class FlowInputSession {
             return
         }
 
+        rewriteRequestID += 1
+        let requestID = rewriteRequestID
+        let version = stateVersion
         activeGroup = .rewrite
 
         do {
             let response = try await engine.rewrite(text: textToRewrite)
+            guard requestID == rewriteRequestID, version == stateVersion else {
+                return
+            }
             rewriteCandidates = response.candidates
             presenter?.updateRewriteCandidates(response.candidates)
         } catch {
+            guard requestID == rewriteRequestID, version == stateVersion else {
+                return
+            }
             rewriteCandidates = []
             presenter?.updateRewriteCandidates([])
+        }
+    }
+
+    func handleCommandEnter() async {
+        if rewriteCandidates.isEmpty {
+            await requestRewrite()
+            return
+        }
+
+        activeGroup = .rewrite
+        await submitTopCandidate()
+    }
+
+    func toggleActiveGroup() {
+        switch activeGroup {
+        case .decode:
+            activeGroup = .rewrite
+        case .rewrite:
+            activeGroup = .decode
         }
     }
 
@@ -153,6 +185,7 @@ final class FlowInputSession {
     }
 
     private func clearState() {
+        advanceStateVersion()
         decodeTask?.cancel()
         rawInput = ""
         activeGroup = .decode
@@ -162,6 +195,11 @@ final class FlowInputSession {
         presenter?.updateRawText("")
         presenter?.updateDecodeCandidates([])
         presenter?.updateRewriteCandidates([])
+    }
+
+    private func advanceStateVersion() {
+        stateVersion += 1
+        rewriteRequestID += 1
     }
 
     private func scheduleDecode(for raw: String) {

@@ -135,7 +135,8 @@ Default shortcut and keys:
 - `Option+Space`: open the Flow Bar.
 - Type raw letters in the Flow Bar.
 - `Enter`: insert the top active candidate.
-- `Cmd+Enter`: request rewrite candidates.
+- `Cmd+Enter`: request rewrite candidates, or insert the top rewrite when rewrites already exist.
+- `Tab`: switch between decode and rewrite candidate groups.
 - `1`..`5`: insert the numbered candidate.
 - `Esc`: cancel without changing the original field.
 

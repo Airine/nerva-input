@@ -9,6 +9,7 @@ protocol FlowTextInserting {
 enum InsertionAdapterError: Error {
     case failedToCreateKeyDownEvent
     case failedToCreateKeyUpEvent
+    case failedToWritePasteboardString
 }
 
 final class InsertionAdapter: FlowTextInserting {
@@ -24,9 +25,12 @@ final class InsertionAdapter: FlowTextInserting {
     }
 
     func insert(_ text: String, into snapshot: FocusSnapshot) async throws {
-        let previousString = pasteboard.string(forType: .string)
+        let previousItems = PasteboardSnapshot.capture(from: pasteboard)
         pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+        guard pasteboard.setString(text, forType: .string) else {
+            previousItems.restore(to: pasteboard)
+            throw InsertionAdapterError.failedToWritePasteboardString
+        }
 
         if let appPID = snapshot.appPID {
             NSRunningApplication(processIdentifier: appPID)?.activate(options: [.activateIgnoringOtherApps])
@@ -35,12 +39,11 @@ final class InsertionAdapter: FlowTextInserting {
         do {
             try sendPasteShortcut()
         } catch {
-            restorePasteboard(previousString: previousString)
             throw error
         }
 
         try? await Task.sleep(nanoseconds: restoreDelayNanoseconds)
-        restorePasteboard(previousString: previousString)
+        previousItems.restore(to: pasteboard)
     }
 
     private func sendPasteShortcut() throws {
@@ -58,10 +61,32 @@ final class InsertionAdapter: FlowTextInserting {
         keyUp.post(tap: .cghidEventTap)
     }
 
-    private func restorePasteboard(previousString: String?) {
+}
+
+private struct PasteboardSnapshot {
+    private let items: [[NSPasteboard.PasteboardType: Data]]
+
+    static func capture(from pasteboard: NSPasteboard) -> PasteboardSnapshot {
+        let items = (pasteboard.pasteboardItems ?? []).map { item in
+            item.types.reduce(into: [NSPasteboard.PasteboardType: Data]()) { payload, type in
+                payload[type] = item.data(forType: type)
+            }
+        }
+        return PasteboardSnapshot(items: items)
+    }
+
+    func restore(to pasteboard: NSPasteboard) {
         pasteboard.clearContents()
-        if let previousString {
-            pasteboard.setString(previousString, forType: .string)
+        let pasteboardItems = items.map { payload in
+            let item = NSPasteboardItem()
+            for (type, data) in payload {
+                item.setData(data, forType: type)
+            }
+            return item
+        }
+
+        if !pasteboardItems.isEmpty {
+            pasteboard.writeObjects(pasteboardItems)
         }
     }
 }

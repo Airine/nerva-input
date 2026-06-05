@@ -135,6 +135,69 @@ final class FlowInputSessionTests: XCTestCase {
         XCTAssertEqual(presenter.rewriteCandidateUpdates.last, [])
     }
 
+    func testStaleRewriteResponseIsIgnoredWhenRawChangesBeforeResponseReturns() async {
+        let engine = FakeEngine()
+        let rewriteStarted = expectation(description: "rewrite started")
+        var rewriteContinuation: CheckedContinuation<RewriteResponse, Never>?
+        engine.rewriteHandler = { _ in
+            rewriteStarted.fulfill()
+            return await withCheckedContinuation { continuation in
+                rewriteContinuation = continuation
+            }
+        }
+        let presenter = FakePresenter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: FakeInserter(),
+            decodeDebounceNanoseconds: 0
+        )
+
+        session.updateRawInput("first")
+        let rewriteTask = Task {
+            await session.requestRewrite()
+        }
+        await fulfillment(of: [rewriteStarted], timeout: 1.0)
+        session.updateRawInput("second")
+
+        rewriteContinuation?.resume(
+            returning: RewriteResponse(
+                candidates: [EngineCandidate(text: "stale rewrite", source: "rewrite", score: 0.1)]
+            )
+        )
+        await rewriteTask.value
+
+        XCTAssertEqual(session.rewriteCandidates, [])
+        XCTAssertEqual(presenter.rewriteCandidateUpdates.last, [])
+    }
+
+    func testToggleActiveGroupSwitchesBetweenRewriteAndDecode() async {
+        let rewriteCandidates = [
+            EngineCandidate(text: "改写结果", source: "rewrite", score: 0.8)
+        ]
+        let engine = FakeEngine()
+        engine.rewriteHandler = { _ in
+            RewriteResponse(candidates: rewriteCandidates)
+        }
+        let presenter = FakePresenter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: FakeInserter(),
+            decodeDebounceNanoseconds: 0
+        )
+
+        session.updateRawInput("raw")
+        await session.requestRewrite()
+        XCTAssertEqual(session.activeGroup, .rewrite)
+
+        session.toggleActiveGroup()
+        XCTAssertEqual(session.activeGroup, .decode)
+
+        session.toggleActiveGroup()
+        XCTAssertEqual(session.activeGroup, .rewrite)
+    }
+
     func testSubmitTopDecodeCandidateInsertsIntoSelectedFocusSnapshotAndHidesPresenter() async {
         let decodeCandidates = [
             EngineCandidate(text: "你好世界", source: "decode", score: 0.9),
@@ -199,6 +262,91 @@ final class FlowInputSessionTests: XCTestCase {
 
         XCTAssertEqual(inserter.insertions, [FakeInsertion(text: "我希望输入体验更好。", snapshot: focusSnapshot)])
         XCTAssertEqual(presenter.hideCallCount, 1)
+    }
+
+    func testCommandEnterSubmitsTopRewriteCandidateWhenRewriteCandidatesExist() async {
+        let rewriteCandidates = [
+            EngineCandidate(text: "首选 rewrite", source: "rewrite", score: 0.8)
+        ]
+        let engine = FakeEngine()
+        engine.rewriteHandler = { _ in
+            RewriteResponse(candidates: rewriteCandidates)
+        }
+        let presenter = FakePresenter()
+        let inserter = FakeInserter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: inserter,
+            decodeDebounceNanoseconds: 0
+        )
+        let focusSnapshot = FocusSnapshot(appPID: 48, focusedFrame: nil)
+
+        session.start(focusSnapshot: focusSnapshot, placement: FlowPlacement(edge: .bottom, expansion: .up))
+        session.updateRawInput("rewrite me")
+        await session.handleCommandEnter()
+        await session.handleCommandEnter()
+
+        XCTAssertEqual(inserter.insertions, [FakeInsertion(text: "首选 rewrite", snapshot: focusSnapshot)])
+        XCTAssertEqual(presenter.hideCallCount, 1)
+    }
+
+    func testCommandEnterRequestsRewriteWhenNoRewriteCandidatesExist() async {
+        let rewriteCandidates = [
+            EngineCandidate(text: "新 rewrite", source: "rewrite", score: 0.8)
+        ]
+        let engine = FakeEngine()
+        engine.rewriteHandler = { _ in
+            RewriteResponse(candidates: rewriteCandidates)
+        }
+        let presenter = FakePresenter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: FakeInserter(),
+            decodeDebounceNanoseconds: 0
+        )
+
+        session.updateRawInput("rewrite me")
+        await session.handleCommandEnter()
+
+        XCTAssertEqual(session.rewriteCandidates, rewriteCandidates)
+    }
+
+    func testNumberedCandidateUsesDecodeAfterTogglingBackFromRewrite() async {
+        let decodeCandidates = [
+            EngineCandidate(text: "第一个 decode", source: "decode", score: 0.9),
+            EngineCandidate(text: "第二个 decode", source: "decode", score: 0.8)
+        ]
+        let rewriteCandidates = [
+            EngineCandidate(text: "第一个 rewrite", source: "rewrite", score: 0.7),
+            EngineCandidate(text: "第二个 rewrite", source: "rewrite", score: 0.6)
+        ]
+        let engine = FakeEngine()
+        engine.decodeHandler = { _ in
+            DecodeResponse(candidates: decodeCandidates, latencyMs: nil, status: "ok")
+        }
+        engine.rewriteHandler = { _ in
+            RewriteResponse(candidates: rewriteCandidates)
+        }
+        let presenter = FakePresenter()
+        let inserter = FakeInserter()
+        let session = FlowInputSession(
+            engine: engine,
+            presenter: presenter,
+            inserter: inserter,
+            decodeDebounceNanoseconds: 0
+        )
+        let focusSnapshot = FocusSnapshot(appPID: 47, focusedFrame: nil)
+
+        session.start(focusSnapshot: focusSnapshot, placement: FlowPlacement(edge: .bottom, expansion: .up))
+        session.updateRawInput("decode please")
+        await presenter.waitForDecodeCandidates(count: 2)
+        await session.requestRewrite()
+        session.toggleActiveGroup()
+        await session.submitCandidate(number: 2)
+
+        XCTAssertEqual(inserter.insertions, [FakeInsertion(text: "第二个 decode", snapshot: focusSnapshot)])
     }
 
     func testSubmitNumberedDecodeCandidateInsertsRequestedCandidate() async {
