@@ -26,7 +26,7 @@ struct RewriteResponse: Codable, Equatable {
     let candidates: [EngineCandidate]
 }
 
-final class EngineClient {
+final class EngineClient: FlowInputEngine {
     private let baseURL: URL
     private let session: URLSession
 

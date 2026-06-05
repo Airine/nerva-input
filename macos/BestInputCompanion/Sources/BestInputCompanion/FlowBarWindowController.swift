@@ -1,7 +1,10 @@
 import AppKit
 
-final class FlowBarWindowController: NSWindowController {
-    private let rawTextField = NSTextField()
+final class FlowBarWindowController: NSWindowController, FlowInputPresenting {
+    var onRawTextChanged: ((String) -> Void)?
+    var onRewriteRequested: (() -> Void)?
+
+    private let rawTextField = FlowRawTextField()
     private let decodeStack = NSStackView()
     private let rewriteStack = NSStackView()
 
@@ -23,8 +26,21 @@ final class FlowBarWindowController: NSWindowController {
         super.init(window: panel)
 
         panel.contentView = makeContentView()
+        rawTextField.onCommandEnter = { [weak self] in
+            self?.onRewriteRequested?()
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(rawTextDidChange(_:)),
+            name: NSControl.textDidChangeNotification,
+            object: rawTextField
+        )
         renderCandidates([], in: decodeStack, placeholder: "No decode candidates")
         renderCandidates([], in: rewriteStack, placeholder: "No rewrite candidates")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 
     @available(*, unavailable)
@@ -53,6 +69,8 @@ final class FlowBarWindowController: NSWindowController {
         window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        window.makeFirstResponder(rawTextField)
+        rawTextField.currentEditor()?.selectedRange = NSRange(location: rawTextField.stringValue.count, length: 0)
     }
 
     func hide() {
@@ -69,6 +87,10 @@ final class FlowBarWindowController: NSWindowController {
 
     func updateRewriteCandidates(_ candidates: [EngineCandidate]) {
         renderCandidates(candidates, in: rewriteStack, placeholder: "No rewrite candidates")
+    }
+
+    @objc private func rawTextDidChange(_ notification: Notification) {
+        onRawTextChanged?(rawTextField.stringValue)
     }
 
     private func makeContentView() -> NSView {
@@ -239,4 +261,18 @@ final class FlowBarWindowController: NSWindowController {
 private final class FlowBarPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+}
+
+private final class FlowRawTextField: NSTextField {
+    var onCommandEnter: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.command), event.keyCode == 36 {
+            onCommandEnter?()
+            return
+        }
+
+        super.keyDown(with: event)
+    }
 }

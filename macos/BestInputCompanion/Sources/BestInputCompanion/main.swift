@@ -3,17 +3,36 @@ import Carbon
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let flowBar = FlowBarWindowController()
+    private let engineClient = EngineClient()
     private let focusReader = AccessibilityFocusReader()
     private var globalHotkey: GlobalHotkey?
+    @MainActor
+    private lazy var flowInputSession = FlowInputSession(
+        engine: engineClient,
+        presenter: flowBar
+    )
 
+    @MainActor
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        flowBar.onRawTextChanged = { [weak self] text in
+            Task { @MainActor [weak self] in
+                self?.flowInputSession.updateRawInput(text)
+            }
+        }
+        flowBar.onRewriteRequested = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.flowInputSession.requestRewrite()
+            }
+        }
 
         let optionSpaceHotkey = GlobalHotkey(
             keyCode: 49,
             modifiers: UInt32(optionKey)
         ) { [weak self] in
-            self?.showSampleFlowBar()
+            Task { @MainActor [weak self] in
+                self?.startFlowInputSession()
+            }
         }
         globalHotkey = optionSpaceHotkey
 
@@ -24,18 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func showSampleFlowBar() {
-        flowBar.updateRawText("wo xiang yao yi ge geng hao de shu ru ti yan")
-        flowBar.updateDecodeCandidates([
-            EngineCandidate(text: "我想要一个更好的输入体验", source: "decode", score: 0.97),
-            EngineCandidate(text: "我想要一个更好的输入法体验", source: "decode", score: 0.91),
-            EngineCandidate(text: "我想要一个更好的输入条体验", source: "decode", score: 0.82)
-        ])
-        flowBar.updateRewriteCandidates([
-            EngineCandidate(text: "我想要更顺手的输入体验。", source: "rewrite", score: 0.88),
-            EngineCandidate(text: "我希望输入过程更自然、更高效。", source: "rewrite", score: 0.81)
-        ])
-
+    @MainActor
+    private func startFlowInputSession() {
         let focusSnapshot = focusReader.capture()
         let screenFrame = NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? .zero
         let placement = FlowPlacement.decide(
@@ -43,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             focusedFrame: focusSnapshot.focusedFrame
         )
 
-        flowBar.show(placement: placement)
+        flowInputSession.start(focusSnapshot: focusSnapshot, placement: placement)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
