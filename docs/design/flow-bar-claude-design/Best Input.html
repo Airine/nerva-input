@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Best Input — Flow Input Prototype</title>
+<link rel="stylesheet" href="styles.css" />
+<link rel="stylesheet" href="flow.css" />
+<link rel="stylesheet" href="companion.css" />
+<style>
+  #root { position: fixed; inset: 0; }
+  /* loading splash */
+  #boot { position: fixed; inset: 0; display: grid; place-items: center; background: #1b1b1f; color: rgba(255,255,255,.5); font-family: ui-monospace, Menlo, monospace; font-size: 13px; z-index: 1; }
+</style>
+</head>
+<body>
+<div id="boot">Best Input…</div>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+<script type="text/babel" src="tweaks-panel.jsx"></script>
+<script type="text/babel" src="data.jsx"></script>
+<script type="text/babel" src="icons.jsx"></script>
+<script type="text/babel" src="flow.jsx"></script>
+<script type="text/babel" src="desktop.jsx"></script>
+<script type="text/babel" src="companion.jsx"></script>
+<script type="text/babel" src="app.jsx"></script>
+<script>
+  // remove splash once React mounts
+  const obs = new MutationObserver(() => {
+    if (document.querySelector("#root .bi-root")) {
+      const b = document.getElementById("boot"); if (b) b.remove();
+      obs.disconnect();
+    }
+  });
+  obs.observe(document.getElementById("root"), { childList: true, subtree: true });
+</script>
+</body>
+</html>
