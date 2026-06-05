@@ -11,6 +11,11 @@ let package = Package(
         .executableTarget(
             name: "BestInputCompanion",
             path: "Sources/BestInputCompanion"
+        ),
+        .testTarget(
+            name: "BestInputCompanionTests",
+            dependencies: ["BestInputCompanion"],
+            path: "Tests/BestInputCompanionTests"
         )
     ]
 )
