@@ -177,3 +177,21 @@ def test_decodes_rime_backed_flow_sentence_with_companion_protected():
     candidates = engine.decode("yuanyinshi companion xianzaishihoutaichangzhu")
 
     assert candidates[0].text == "原因是 companion 现在是后台常驻"
+
+
+def test_protects_unknown_english_tokens_that_are_not_pinyin_like():
+    engine = CompositionEngine(
+        MappingBaselineAdapter(
+            {
+                "nihao": "你好",
+                "nizhedoushibiebuliao": "你这都识别不了",
+            }
+        ),
+        EnglishLexicon.default(),
+    )
+
+    candidates = engine.decode("nihao hello world nizhedoushibiebuliao")
+
+    assert candidates[0].text == "你好 hello world 你这都识别不了"
+    assert any(span.raw == "hello" and span.protected for span in candidates[0].spans)
+    assert any(span.raw == "world" and span.protected for span in candidates[0].spans)
