@@ -1,7 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from best_input_method.service.models import DecodeOptions, DecodeRequest, DecodeResponse
+from best_input_method.service.models import (
+    DecodeOptions,
+    DecodeRequest,
+    DecodeResponse,
+    RewriteRequest,
+    RewriteResponse,
+)
 
 
 def test_decode_request_defaults():
@@ -34,6 +40,31 @@ def test_decode_response_round_trips_candidate_payload():
 
     assert payload["status"] == "ok"
     assert payload["candidates"][0]["text"] == "我在写 code review"
+
+
+def test_rewrite_request_accepts_text():
+    request = RewriteRequest(text="我在写 code review")
+
+    assert request.text == "我在写 code review"
+
+
+def test_rewrite_response_round_trips_candidate_payload():
+    response = RewriteResponse(
+        candidates=[
+            {
+                "text": "我在写 code review。",
+                "source": "rewrite",
+                "score": 0.0,
+            }
+        ],
+        latency_ms=15.0,
+        status="ok",
+    )
+
+    payload = response.model_dump(mode="json")
+
+    assert payload["status"] == "ok"
+    assert payload["candidates"][0]["source"] == "rewrite"
 
 
 @pytest.mark.parametrize("max_candidates", [0, 10])

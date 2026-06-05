@@ -14,6 +14,7 @@ def test_eval_command_reports_selected_baseline(
         encoding="utf-8",
     )
     monkeypatch.setenv("BEST_INPUT_METHOD_BASELINE", "rime")
+    monkeypatch.setenv("BIM_HOME", str(tmp_path / ".bim"))
     monkeypatch.delenv("BEST_INPUT_METHOD_RIME_COMMAND", raising=False)
 
     exit_code = run(["eval", str(fixture)])

@@ -105,12 +105,47 @@ scripts/install-macos-ime.sh
 
 After installing, open System Settings > Keyboard > Text Input and add Best Input.
 
-## macOS Companion Development
+## macOS Flow Bar Companion
+
+The first macOS product path is a Typeless-like Flow Bar companion app, not a
+system input source. It opens with a global shortcut, captures raw letters in a
+floating overlay, shows decode/rewrite candidates, and pastes the selected text
+back into the app that had focus.
+
+Start the engine service in one terminal:
+
+```bash
+bim serve
+```
+
+Run the companion in another terminal:
 
 ```bash
 cd macos/BestInputCompanion
 swift build
 .build/debug/BestInputCompanion
+```
+
+Grant Accessibility permission when macOS prompts for it. The companion uses
+that permission to read the focused text field position, activate the original
+app, and paste the selected candidate back with `Cmd+V`.
+
+Default shortcut and keys:
+
+- `Option+Space`: open the Flow Bar.
+- Type raw letters in the Flow Bar.
+- `Enter`: insert the top active candidate.
+- `Cmd+Enter`: request rewrite candidates.
+- `1`..`5`: insert the numbered candidate.
+- `Esc`: cancel without changing the original field.
+
+The overlay appears at the top when the focused field is in the lower half of
+the screen, and at the bottom when the focused field is in the upper half.
+
+Flow companion smoke:
+
+```bash
+scripts/run-flow-companion.sh
 ```
 
 ## DeepSeek V4 Flash

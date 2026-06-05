@@ -3,6 +3,8 @@ from best_input_method.service.models import (
     DecodeOptions,
     DecodeRequest,
     DecodeResponse,
+    RewriteRequest,
+    RewriteResponse,
 )
 
 __all__ = [
@@ -10,4 +12,6 @@ __all__ = [
     "DecodeOptions",
     "DecodeRequest",
     "DecodeResponse",
+    "RewriteRequest",
+    "RewriteResponse",
 ]
