@@ -2,6 +2,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let flowBar = FlowBarWindowController()
+    private let focusReader = AccessibilityFocusReader()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -17,7 +18,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             EngineCandidate(text: "我希望输入过程更自然、更高效。", source: "rewrite", score: 0.81)
         ])
 
-        flowBar.show(placement: FlowPlacement(edge: .bottom, expansion: .up))
+        let focusSnapshot = focusReader.capture()
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? .zero
+        let placement = FlowPlacement.decide(
+            screenFrame: screenFrame,
+            focusedFrame: focusSnapshot.focusedFrame
+        )
+
+        flowBar.show(placement: placement)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
