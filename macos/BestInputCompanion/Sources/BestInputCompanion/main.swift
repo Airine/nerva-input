@@ -1,19 +1,31 @@
-import Foundation
+import AppKit
 
-let url = URL(string: "http://127.0.0.1:8765/health")!
-let semaphore = DispatchSemaphore(value: 0)
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let flowBar = FlowBarWindowController()
 
-URLSession.shared.dataTask(with: url) { data, _, error in
-    defer { semaphore.signal() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
 
-    if let error {
-        print("BestInput engine offline: \(error.localizedDescription)")
-        return
+        flowBar.updateRawText("wo xiang yao yi ge geng hao de shu ru ti yan")
+        flowBar.updateDecodeCandidates([
+            EngineCandidate(text: "我想要一个更好的输入体验", source: "decode", score: 0.97),
+            EngineCandidate(text: "我想要一个更好的输入法体验", source: "decode", score: 0.91),
+            EngineCandidate(text: "我想要一个更好的输入条体验", source: "decode", score: 0.82)
+        ])
+        flowBar.updateRewriteCandidates([
+            EngineCandidate(text: "我想要更顺手的输入体验。", source: "rewrite", score: 0.88),
+            EngineCandidate(text: "我希望输入过程更自然、更高效。", source: "rewrite", score: 0.81)
+        ])
+
+        flowBar.show(placement: FlowPlacement(edge: .bottom, expansion: .up))
     }
 
-    if let data, let text = String(data: data, encoding: .utf8) {
-        print(text)
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
     }
-}.resume()
+}
 
-_ = semaphore.wait(timeout: .now() + 2)
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.run()

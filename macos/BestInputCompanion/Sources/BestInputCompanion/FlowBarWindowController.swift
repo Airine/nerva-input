@@ -1,0 +1,242 @@
+import AppKit
+
+final class FlowBarWindowController: NSWindowController {
+    private let rawTextField = NSTextField()
+    private let decodeStack = NSStackView()
+    private let rewriteStack = NSStackView()
+
+    init() {
+        let panel = FlowBarPanel(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+
+        super.init(window: panel)
+
+        panel.contentView = makeContentView()
+        renderCandidates([], in: decodeStack, placeholder: "No decode candidates")
+        renderCandidates([], in: rewriteStack, placeholder: "No rewrite candidates")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func show(placement: FlowPlacement) {
+        guard let window else { return }
+
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSScreen.screens.first?.visibleFrame ?? .zero
+        let maxWidth = max(screenFrame.width - 48, 320)
+        let width = min(max(screenFrame.width * 0.52, 520), maxWidth, 760)
+        let height: CGFloat = 252
+        let horizontalInset = (screenFrame.width - width) / 2
+        let x = screenFrame.minX + max(horizontalInset, 24)
+        let y: CGFloat
+
+        switch placement.edge {
+        case .bottom:
+            y = screenFrame.minY + 24
+        case .top:
+            y = screenFrame.maxY - height - 24
+        }
+
+        window.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func hide() {
+        window?.orderOut(nil)
+    }
+
+    func updateRawText(_ text: String) {
+        rawTextField.stringValue = text
+    }
+
+    func updateDecodeCandidates(_ candidates: [EngineCandidate]) {
+        renderCandidates(candidates, in: decodeStack, placeholder: "No decode candidates")
+    }
+
+    func updateRewriteCandidates(_ candidates: [EngineCandidate]) {
+        renderCandidates(candidates, in: rewriteStack, placeholder: "No rewrite candidates")
+    }
+
+    private func makeContentView() -> NSView {
+        let visualEffectView = NSVisualEffectView()
+        visualEffectView.material = .hudWindow
+        visualEffectView.blendingMode = .behindWindow
+        visualEffectView.state = .active
+        visualEffectView.wantsLayer = true
+        visualEffectView.layer?.cornerRadius = 14
+        visualEffectView.layer?.cornerCurve = .continuous
+        visualEffectView.layer?.borderWidth = 1
+        visualEffectView.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+
+        let rootStack = NSStackView()
+        rootStack.orientation = .vertical
+        rootStack.alignment = .leading
+        rootStack.spacing = 12
+        rootStack.translatesAutoresizingMaskIntoConstraints = false
+
+        rootStack.addArrangedSubview(makeRawInputRow())
+        rootStack.addArrangedSubview(makeCandidateSection(title: "Decode / Rerank", stack: decodeStack))
+        rootStack.addArrangedSubview(makeCandidateSection(title: "Rewrite", stack: rewriteStack))
+        rootStack.addArrangedSubview(makeHintsRow())
+
+        visualEffectView.addSubview(rootStack)
+        NSLayoutConstraint.activate([
+            rootStack.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor, constant: 18),
+            rootStack.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor, constant: -18),
+            rootStack.topAnchor.constraint(equalTo: visualEffectView.topAnchor, constant: 14),
+            rootStack.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor, constant: -12)
+        ])
+
+        return visualEffectView
+    }
+
+    private func makeRawInputRow() -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let indicator = NSTextField(labelWithString: "FLOW")
+        indicator.font = .systemFont(ofSize: 11, weight: .semibold)
+        indicator.textColor = .secondaryLabelColor
+        indicator.alignment = .center
+        indicator.wantsLayer = true
+        indicator.layer?.cornerRadius = 5
+        indicator.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.18).cgColor
+        indicator.setContentHuggingPriority(.required, for: .horizontal)
+
+        rawTextField.font = .monospacedSystemFont(ofSize: 18, weight: .medium)
+        rawTextField.textColor = .labelColor
+        rawTextField.isEditable = true
+        rawTextField.isSelectable = true
+        rawTextField.isBordered = false
+        rawTextField.isBezeled = false
+        rawTextField.drawsBackground = false
+        rawTextField.focusRingType = .none
+        rawTextField.lineBreakMode = .byTruncatingTail
+        rawTextField.stringValue = "type to compose"
+
+        row.addArrangedSubview(indicator)
+        row.addArrangedSubview(rawTextField)
+
+        NSLayoutConstraint.activate([
+            indicator.widthAnchor.constraint(equalToConstant: 50),
+            indicator.heightAnchor.constraint(equalToConstant: 24),
+            row.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
+        ])
+
+        return row
+    }
+
+    private func makeCandidateSection(title: String, stack: NSStackView) -> NSView {
+        let section = NSStackView()
+        section.orientation = .vertical
+        section.alignment = .leading
+        section.spacing = 6
+        section.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = NSTextField(labelWithString: title.uppercased())
+        label.font = .systemFont(ofSize: 10, weight: .medium)
+        label.textColor = .tertiaryLabelColor
+
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        section.addArrangedSubview(label)
+        section.addArrangedSubview(stack)
+
+        NSLayoutConstraint.activate([
+            section.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
+            stack.widthAnchor.constraint(equalTo: section.widthAnchor)
+        ])
+
+        return section
+    }
+
+    private func makeHintsRow() -> NSView {
+        let hints = NSTextField(labelWithString: "1-5 select    Enter commit    Cmd+Enter rewrite    Tab group    Esc cancel")
+        hints.font = .systemFont(ofSize: 11)
+        hints.textColor = .tertiaryLabelColor
+        hints.lineBreakMode = .byTruncatingTail
+        return hints
+    }
+
+    private func renderCandidates(
+        _ candidates: [EngineCandidate],
+        in stack: NSStackView,
+        placeholder: String
+    ) {
+        stack.arrangedSubviews.forEach { view in
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+
+        if candidates.isEmpty {
+            stack.addArrangedSubview(makePlaceholderRow(placeholder))
+            return
+        }
+
+        for (index, candidate) in candidates.prefix(5).enumerated() {
+            stack.addArrangedSubview(makeCandidateRow(number: index + 1, candidate: candidate))
+        }
+    }
+
+    private func makeCandidateRow(number: Int, candidate: EngineCandidate) -> NSView {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 8
+
+        let numberLabel = NSTextField(labelWithString: "\(number)")
+        numberLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        numberLabel.textColor = .secondaryLabelColor
+        numberLabel.alignment = .center
+        numberLabel.wantsLayer = true
+        numberLabel.layer?.cornerRadius = 4
+        numberLabel.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.10).cgColor
+
+        let textLabel = NSTextField(labelWithString: candidate.text)
+        textLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        textLabel.textColor = .labelColor
+        textLabel.lineBreakMode = .byTruncatingTail
+
+        row.addArrangedSubview(numberLabel)
+        row.addArrangedSubview(textLabel)
+
+        NSLayoutConstraint.activate([
+            numberLabel.widthAnchor.constraint(equalToConstant: 22),
+            numberLabel.heightAnchor.constraint(equalToConstant: 20)
+        ])
+
+        return row
+    }
+
+    private func makePlaceholderRow(_ text: String) -> NSView {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .tertiaryLabelColor
+        return label
+    }
+}
+
+private final class FlowBarPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
