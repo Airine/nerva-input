@@ -9,7 +9,7 @@
     "electron:build": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --outdir=.electron --external:electron",
     "electron:dev": "concurrently -k \"npm run dev\" \"wait-on http://127.0.0.1:3020 && npm run electron:build && electron .electron/main.js\"",
     "typecheck": "tsc --noEmit",
-    "lint": "next lint"
+    "lint": "eslint . --max-warnings=0"
   },
   "dependencies": {
     "next": "^15.3.3",
@@ -17,6 +17,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.5",
     "@types/node": "^22.15.30",
     "@types/react": "^19.0.12",
     "@types/react-dom": "^19.0.4",
