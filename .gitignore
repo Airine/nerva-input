@@ -7,3 +7,7 @@ __pycache__/
 tools/rime_bridge/build/
 tools/rime_bridge/rime-data/
 macos/**/.build/
+node_modules/
+apps/**/node_modules/
+*.tsbuildinfo
+apps/**/.next/
