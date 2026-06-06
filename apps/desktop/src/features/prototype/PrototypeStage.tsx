@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlowOverlay } from "@/features/flow/FlowOverlay";
+import { decodeRawInput, rewriteText } from "@/features/flow/engineClient";
 import {
   mockDecodeCandidates,
   mockRewriteCandidates,
@@ -17,7 +18,6 @@ import type {
   RewriteState
 } from "@/features/flow/types";
 
-const engineLabel = "DeepSeek V4 Flash";
 const maxCandidates = 5;
 
 function candidateText(candidate: FlowCandidate | undefined) {
@@ -49,10 +49,16 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
   const [activeGroup, setActiveGroup] = useState<FlowGroup>("decode");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [rewriteState, setRewriteState] = useState<RewriteState>("idle");
+  const [decodeCandidates, setDecodeCandidates] =
+    useState<FlowCandidate[]>(mockDecodeCandidates);
+  const [rewriteCandidates, setRewriteCandidates] =
+    useState<FlowCandidate[]>(mockRewriteCandidates);
+  const [engineLabel, setEngineLabel] = useState("本地服务");
   const [draft, setDraft] = useState("");
   const panelTimer = useRef<number | null>(null);
   const rewriteTimer = useRef<number | null>(null);
   const beatTimer = useRef<number | null>(null);
+  const decodeRequestId = useRef(0);
 
   const rawSegments = useMemo(() => segmentRaw(raw), [raw]);
 
@@ -72,17 +78,15 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
     setActiveGroup("decode");
     setSelectedIndex(0);
     setRewriteState("idle");
+    setDecodeCandidates(mockDecodeCandidates);
+    setRewriteCandidates(mockRewriteCandidates);
   }, []);
 
   const showPanelSoon = useCallback(() => {
     clearTimer(panelTimer);
     panelTimer.current = window.setTimeout(() => {
       setPhase("panel");
-      setRewriteState("loading");
-      clearTimer(rewriteTimer);
-      rewriteTimer.current = window.setTimeout(() => {
-        setRewriteState("ready");
-      }, 520);
+      setRewriteState("idle");
     }, 320);
   }, []);
 
@@ -100,7 +104,7 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
 
   const commit = useCallback(
     (group: FlowGroup, index: number) => {
-      const source = group === "rewrite" ? mockRewriteCandidates : mockDecodeCandidates;
+      const source = group === "rewrite" ? rewriteCandidates : decodeCandidates;
       const text = candidateText(source[index]);
       if (!text) {
         return;
@@ -108,26 +112,59 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
       setDraft(text);
       cancel();
     },
-    [cancel]
+    [cancel, decodeCandidates, rewriteCandidates]
   );
 
-  const generateRewrite = useCallback(() => {
+  const generateRewrite = useCallback(async () => {
+    const sourceText = candidateText(decodeCandidates[0]);
+    if (!sourceText) {
+      return;
+    }
+
     setRewriteState("loading");
     clearTimer(rewriteTimer);
-    rewriteTimer.current = window.setTimeout(() => {
-      setRewriteState("ready");
-      setActiveGroup("rewrite");
+    const result = await rewriteText(sourceText);
+    setRewriteCandidates(result.candidates);
+    setEngineLabel(result.offline ? "离线 Mock" : "Rewrite");
+    setRewriteState("ready");
+    setActiveGroup("rewrite");
+    setSelectedIndex(0);
+  }, [decodeCandidates]);
+
+  useEffect(() => {
+    if (!raw.trim()) {
+      decodeRequestId.current += 1;
+      setDecodeCandidates(mockDecodeCandidates);
+      setRewriteCandidates(mockRewriteCandidates);
+      setEngineLabel("本地服务");
+      return;
+    }
+
+    const requestId = decodeRequestId.current + 1;
+    decodeRequestId.current = requestId;
+    const timer = window.setTimeout(async () => {
+      const result = await decodeRawInput(raw);
+      if (decodeRequestId.current !== requestId) {
+        return;
+      }
+      setDecodeCandidates(result.candidates);
+      setEngineLabel(result.offline ? "离线 Mock" : result.engine);
+      setRewriteState("idle");
+      setActiveGroup("decode");
       setSelectedIndex(0);
-    }, 520);
-  }, []);
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [raw]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const optionSpace = event.altKey && (event.code === "Space" || event.key === " ");
       if (optionSpace) {
         event.preventDefault();
-        setPhase((value) => (value === "hidden" ? "armed" : value === "armed" ? "hidden" : "hidden"));
-        if (phase !== "hidden") {
+        if (phase === "hidden") {
+          setPhase("armed");
+        } else {
           cancel();
           setPhase("hidden");
         }
@@ -308,6 +345,9 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
             type="button"
             onClick={() => {
               setRaw(sampleRawInput);
+              setDecodeCandidates(mockDecodeCandidates);
+              setRewriteCandidates(mockRewriteCandidates);
+              setEngineLabel("DeepSeek V4 Flash");
               setPhase("panel");
               setRewriteState("ready");
             }}
@@ -323,8 +363,8 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
           beat={beat}
           rawSegments={rawSegments}
           engine={engineLabel}
-          decode={mockDecodeCandidates}
-          rewrite={mockRewriteCandidates}
+          decode={decodeCandidates}
+          rewrite={rewriteCandidates}
           rewriteState={rewriteState}
           activeGroup={activeGroup}
           selectedIndex={selectedIndex}
