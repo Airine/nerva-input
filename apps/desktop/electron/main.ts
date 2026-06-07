@@ -7,7 +7,7 @@ let settingsWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
 
 function preloadPath() {
-  return path.join(__dirname, "preload.js");
+  return path.join(__dirname, "preload.cjs");
 }
 
 function createSettingsWindow() {
