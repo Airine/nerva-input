@@ -20,6 +20,7 @@ const maxCandidates = 5;
 const emptyCandidates: FlowCandidate[] = [];
 
 type FlowSessionOptions = {
+  autoRewrite?: boolean;
   initialEdge?: FlowEdge;
   onCommitText?: (text: string) => void | Promise<void>;
   onCancel?: () => void | Promise<void>;
@@ -48,6 +49,7 @@ function segmentRaw(raw: string) {
 }
 
 export function useFlowSession({
+  autoRewrite = true,
   initialEdge = "bottom",
   onCommitText,
   onCancel,
@@ -70,8 +72,11 @@ export function useFlowSession({
   const [engineLabel, setEngineLabel] = useState("本地服务");
   const panelTimer = useRef<number | null>(null);
   const rewriteTimer = useRef<number | null>(null);
+  const autoRewriteTimer = useRef<number | null>(null);
   const beatTimer = useRef<number | null>(null);
   const decodeRequestId = useRef(0);
+  const rewriteRequestId = useRef(0);
+  const rewrittenSourceRef = useRef("");
   const rawRef = useRef("");
 
   const rawSegments = useMemo(() => segmentRaw(raw), [raw]);
@@ -94,7 +99,10 @@ export function useFlowSession({
   const resetSession = useCallback(() => {
     clearTimer(panelTimer);
     clearTimer(rewriteTimer);
+    clearTimer(autoRewriteTimer);
     clearTimer(beatTimer);
+    rewriteRequestId.current += 1;
+    rewrittenSourceRef.current = "";
     setPhase("armed");
     setRaw("");
     setActiveGroup("decode");
@@ -149,31 +157,49 @@ export function useFlowSession({
     [decodeCandidates, onCommitText, resetSession, rewriteCandidates]
   );
 
-  const generateRewrite = useCallback(async () => {
-    if (!rawRef.current.trim()) {
-      return;
-    }
-    const sourceText = candidateText(decodeCandidates[0]);
+  const runRewrite = useCallback(async (
+    sourceText: string,
+    options: { activateGroup: boolean }
+  ) => {
     if (!sourceText) {
       return;
     }
 
+    const requestId = rewriteRequestId.current + 1;
+    rewriteRequestId.current = requestId;
     setRewriteState("loading");
     clearTimer(rewriteTimer);
     const result = await rewriteText(sourceText, {
       fallbackCandidates: initialRewriteCandidates,
       fallbackEngine: offlineEngineLabel
     });
+    if (rewriteRequestId.current !== requestId) {
+      return;
+    }
+    rewrittenSourceRef.current = sourceText;
     setRewriteCandidates(result.candidates);
     setEngineLabel(result.offline ? offlineEngineLabel : "Rewrite");
     setRewriteState("ready");
-    setActiveGroup("rewrite");
-    setSelectedIndex(0);
-  }, [decodeCandidates, initialRewriteCandidates, offlineEngineLabel]);
+    if (options.activateGroup) {
+      setActiveGroup("rewrite");
+      setSelectedIndex(0);
+    }
+  }, [initialRewriteCandidates, offlineEngineLabel]);
+
+  const generateRewrite = useCallback(async () => {
+    if (!rawRef.current.trim() || rewriteState === "loading") {
+      return;
+    }
+    const sourceText = candidateText(decodeCandidates[0]);
+    await runRewrite(sourceText, { activateGroup: true });
+  }, [decodeCandidates, rewriteState, runRewrite]);
 
   useEffect(() => {
     if (!raw.trim()) {
       decodeRequestId.current += 1;
+      rewriteRequestId.current += 1;
+      rewrittenSourceRef.current = "";
+      clearTimer(autoRewriteTimer);
       setDecodeCandidates(initialDecodeCandidates);
       setRewriteCandidates(initialRewriteCandidates);
       setEngineLabel("本地服务");
@@ -193,12 +219,31 @@ export function useFlowSession({
       setDecodeCandidates(result.candidates);
       setEngineLabel(result.offline ? offlineEngineLabel : result.engine);
       setRewriteState("idle");
+      setRewriteCandidates(initialRewriteCandidates);
       setActiveGroup("decode");
       setSelectedIndex(0);
     }, 180);
 
     return () => window.clearTimeout(timer);
   }, [initialDecodeCandidates, initialRewriteCandidates, offlineEngineLabel, raw]);
+
+  useEffect(() => {
+    clearTimer(autoRewriteTimer);
+    if (!autoRewrite || !raw.trim() || decodeCandidates.length === 0) {
+      return;
+    }
+
+    const sourceText = candidateText(decodeCandidates[0]);
+    if (!sourceText || sourceText === rewrittenSourceRef.current) {
+      return;
+    }
+
+    autoRewriteTimer.current = window.setTimeout(() => {
+      void runRewrite(sourceText, { activateGroup: false });
+    }, 520);
+
+    return () => clearTimer(autoRewriteTimer);
+  }, [autoRewrite, decodeCandidates, raw, runRewrite]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -309,7 +354,9 @@ export function useFlowSession({
     return () => {
       clearTimer(panelTimer);
       clearTimer(rewriteTimer);
+      clearTimer(autoRewriteTimer);
       clearTimer(beatTimer);
+      rewriteRequestId.current += 1;
     };
   }, []);
 

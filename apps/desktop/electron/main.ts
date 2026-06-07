@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, screen } from "electron";
 import path from "node:path";
 
 const rendererUrl = process.env.BEST_INPUT_DESKTOP_URL ?? "http://127.0.0.1:3020";
@@ -8,6 +8,14 @@ let overlayWindow: BrowserWindow | null = null;
 
 function preloadPath() {
   return path.join(__dirname, "preload.cjs");
+}
+
+function guardRefreshShortcut(window: BrowserWindow) {
+  window.webContents.on("before-input-event", (event, input) => {
+    if (input.meta && input.key.toLowerCase() === "r") {
+      event.preventDefault();
+    }
+  });
 }
 
 function createSettingsWindow() {
@@ -26,6 +34,7 @@ function createSettingsWindow() {
     }
   });
 
+  guardRefreshShortcut(settingsWindow);
   void settingsWindow.loadURL(rendererUrl);
   settingsWindow.on("closed", () => {
     settingsWindow = null;
@@ -57,6 +66,7 @@ function createOverlayWindow() {
     }
   });
 
+  guardRefreshShortcut(overlayWindow);
   overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   overlayWindow.setAlwaysOnTop(true, "status");
   void overlayWindow.loadURL(`${rendererUrl}/overlay/flow`);
@@ -86,6 +96,7 @@ function toggleOverlay() {
 }
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
   createSettingsWindow();
   createOverlayWindow();
   globalShortcut.register("Alt+Space", toggleOverlay);

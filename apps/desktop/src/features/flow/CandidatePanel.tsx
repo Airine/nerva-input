@@ -174,7 +174,7 @@ const CandidateGroups = memo(function CandidateGroups({
             Rewrite 已关闭
             <button className="gen-btn" onClick={onGenerateRewrite} type="button">
               <span className="kbd">⌘</span>
-              <span className="kbd">R</span>
+              <span className="kbd">↵</span>
               生成一次
             </button>
           </div>
@@ -192,7 +192,7 @@ const CandidateGroups = memo(function CandidateGroups({
             输入暂停后自动改写
             <button className="gen-btn" onClick={onGenerateRewrite} type="button">
               <span className="kbd">⌘</span>
-              <span className="kbd">R</span>
+              <span className="kbd">↵</span>
               立即生成
             </button>
           </div>
