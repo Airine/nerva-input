@@ -33,7 +33,7 @@ function asCandidate(
       : undefined;
 
   return {
-    id: `${source}-${index + 1}-${text}`,
+    id: `${source}-${index + 1}`,
     text,
     meta: source === "local" ? score : undefined,
     tag: source === "rewrite" ? "改写" : undefined,

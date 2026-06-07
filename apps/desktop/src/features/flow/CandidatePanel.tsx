@@ -1,3 +1,4 @@
+import { memo, useCallback } from "react";
 import type {
   FlowCandidate,
   FlowGroup,
@@ -20,7 +21,7 @@ type CandidatePanelProps = {
   onGenerateRewrite: () => void;
 };
 
-function RawHead({
+const RawHead = memo(function RawHead({
   raw,
   rawSegments
 }: {
@@ -44,25 +45,31 @@ function RawHead({
       <span className="rseg plain">{raw}</span>
     </span>
   );
-}
+});
 
-function CandidateRow({
+const CandidateRow = memo(function CandidateRow({
   number,
   item,
   primary,
   selected,
+  group,
+  index,
   onPick
 }: {
   number: number;
   item: FlowCandidate;
   primary: boolean;
   selected: boolean;
-  onPick: () => void;
+  group: FlowGroup;
+  index: number;
+  onPick: (group: FlowGroup, index: number) => void;
 }) {
+  const handlePick = useCallback(() => onPick(group, index), [group, index, onPick]);
+
   return (
     <button
       className={`cand${primary ? " primary" : ""}${selected ? " sel" : ""}`}
-      onClick={onPick}
+      onClick={handlePick}
       role="option"
       aria-selected={selected}
       type="button"
@@ -83,9 +90,9 @@ function CandidateRow({
       ) : null}
     </button>
   );
-}
+});
 
-function GroupHeader({
+const GroupHeader = memo(function GroupHeader({
   active,
   title,
   tag
@@ -112,7 +119,144 @@ function GroupHeader({
       </span>
     </div>
   );
-}
+});
+
+type CandidateGroupsProps = Pick<
+  CandidatePanelProps,
+  | "decode"
+  | "rewrite"
+  | "rewriteState"
+  | "activeGroup"
+  | "selectedIndex"
+  | "onPick"
+  | "onGenerateRewrite"
+>;
+
+const CandidateGroups = memo(function CandidateGroups({
+  decode,
+  rewrite,
+  rewriteState,
+  activeGroup,
+  selectedIndex,
+  onPick,
+  onGenerateRewrite
+}: CandidateGroupsProps) {
+  return (
+    <div className="panel-scroll scroll">
+      <div className={`cand-group${activeGroup === "decode" ? " active" : ""}`}>
+        <GroupHeader
+          active={activeGroup === "decode"}
+          title="Decode · 候选"
+          tag="原始字母 → 中英混排"
+        />
+        {decode.map((candidate, index) => (
+          <CandidateRow
+            key={candidate.id}
+            number={index + 1}
+            item={candidate}
+            primary={index === 0}
+            selected={activeGroup === "decode" && selectedIndex === index}
+            group="decode"
+            index={index}
+            onPick={onPick}
+          />
+        ))}
+      </div>
+
+      <div className={`cand-group${activeGroup === "rewrite" ? " active" : ""}`}>
+        <GroupHeader
+          active={activeGroup === "rewrite"}
+          title="Rewrite · 改写"
+          tag="对首选结果整段润色"
+        />
+        {rewriteState === "off" ? (
+          <div className="rewrite-off">
+            Rewrite 已关闭
+            <button className="gen-btn" onClick={onGenerateRewrite} type="button">
+              <span className="kbd">⌘</span>
+              <span className="kbd">R</span>
+              生成一次
+            </button>
+          </div>
+        ) : rewriteState === "loading" ? (
+          <div className="rewrite-loading">
+            <span className="sk">
+              <i />
+              <i />
+              <i />
+            </span>
+            正在改写首选结果…
+          </div>
+        ) : rewriteState === "idle" ? (
+          <div className="rewrite-off">
+            输入暂停后自动改写
+            <button className="gen-btn" onClick={onGenerateRewrite} type="button">
+              <span className="kbd">⌘</span>
+              <span className="kbd">R</span>
+              立即生成
+            </button>
+          </div>
+        ) : (
+          rewrite.map((candidate, index) => (
+            <CandidateRow
+              key={candidate.id}
+              number={index + 1}
+              item={candidate}
+              primary={false}
+              selected={activeGroup === "rewrite" && selectedIndex === index}
+              group="rewrite"
+              index={index}
+              onPick={onPick}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  );
+});
+
+const PanelHints = memo(function PanelHints() {
+  return (
+    <div className="panel-hints">
+      <span className="hint">
+        <span className="keys">
+          <span className="kbd">↵</span>
+        </span>
+        <b>提交首选</b>
+      </span>
+      <span className="hint-sep" />
+      <span className="hint">
+        <span className="keys">
+          <span className="kbd">⌘</span>
+          <span className="kbd">↵</span>
+        </span>
+        <b>提交 Rewrite</b>
+      </span>
+      <span className="hint-sep" />
+      <span className="hint">
+        <span className="keys">
+          <span className="kbd">Tab</span>
+        </span>
+        切换组
+      </span>
+      <span className="hint-sep" />
+      <span className="hint">
+        <span className="keys">
+          <span className="kbd">1</span>
+          <span className="kbd">5</span>
+        </span>
+        选择
+      </span>
+      <span className="hint-sep" />
+      <span className="hint">
+        <span className="keys">
+          <span className="kbd">esc</span>
+        </span>
+        取消
+      </span>
+    </div>
+  );
+});
 
 export function CandidatePanel({
   raw,
@@ -137,111 +281,17 @@ export function CandidatePanel({
         </span>
       </div>
 
-      <div className="panel-scroll scroll">
-        <div className={`cand-group${activeGroup === "decode" ? " active" : ""}`}>
-          <GroupHeader
-            active={activeGroup === "decode"}
-            title="Decode · 候选"
-            tag="原始字母 → 中英混排"
-          />
-          {decode.map((candidate, index) => (
-            <CandidateRow
-              key={candidate.id}
-              number={index + 1}
-              item={candidate}
-              primary={index === 0}
-              selected={activeGroup === "decode" && selectedIndex === index}
-              onPick={() => onPick("decode", index)}
-            />
-          ))}
-        </div>
+      <CandidateGroups
+        decode={decode}
+        rewrite={rewrite}
+        rewriteState={rewriteState}
+        activeGroup={activeGroup}
+        selectedIndex={selectedIndex}
+        onPick={onPick}
+        onGenerateRewrite={onGenerateRewrite}
+      />
 
-        <div className={`cand-group${activeGroup === "rewrite" ? " active" : ""}`}>
-          <GroupHeader
-            active={activeGroup === "rewrite"}
-            title="Rewrite · 改写"
-            tag="对首选结果整段润色"
-          />
-          {rewriteState === "off" ? (
-            <div className="rewrite-off">
-              Rewrite 已关闭
-              <button className="gen-btn" onClick={onGenerateRewrite} type="button">
-                <span className="kbd">⌘</span>
-                <span className="kbd">R</span>
-                生成一次
-              </button>
-            </div>
-          ) : rewriteState === "loading" ? (
-            <div className="rewrite-loading">
-              <span className="sk">
-                <i />
-                <i />
-                <i />
-              </span>
-              正在改写首选结果…
-            </div>
-          ) : rewriteState === "idle" ? (
-            <div className="rewrite-off">
-              输入暂停后自动改写
-              <button className="gen-btn" onClick={onGenerateRewrite} type="button">
-                <span className="kbd">⌘</span>
-                <span className="kbd">R</span>
-                立即生成
-              </button>
-            </div>
-          ) : (
-            rewrite.map((candidate, index) => (
-              <CandidateRow
-                key={candidate.id}
-                number={index + 1}
-                item={candidate}
-                primary={false}
-                selected={activeGroup === "rewrite" && selectedIndex === index}
-                onPick={() => onPick("rewrite", index)}
-              />
-            ))
-          )}
-        </div>
-      </div>
-
-      <div className="panel-hints">
-        <span className="hint">
-          <span className="keys">
-            <span className="kbd">↵</span>
-          </span>
-          <b>提交首选</b>
-        </span>
-        <span className="hint-sep" />
-        <span className="hint">
-          <span className="keys">
-            <span className="kbd">⌘</span>
-            <span className="kbd">↵</span>
-          </span>
-          <b>提交 Rewrite</b>
-        </span>
-        <span className="hint-sep" />
-        <span className="hint">
-          <span className="keys">
-            <span className="kbd">Tab</span>
-          </span>
-          切换组
-        </span>
-        <span className="hint-sep" />
-        <span className="hint">
-          <span className="keys">
-            <span className="kbd">1</span>
-            <span className="kbd">5</span>
-          </span>
-          选择
-        </span>
-        <span className="hint-sep" />
-        <span className="hint">
-          <span className="keys">
-            <span className="kbd">esc</span>
-          </span>
-          取消
-        </span>
-      </div>
+      <PanelHints />
     </div>
   );
 }

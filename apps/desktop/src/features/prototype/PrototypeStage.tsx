@@ -92,7 +92,7 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
 
   const appendText = useCallback(
     (text: string) => {
-      setPhase("typing");
+      setPhase((value) => (value === "panel" ? "panel" : "typing"));
       setRaw((value) => `${value}${text}`);
       setBeat(true);
       clearTimer(beatTimer);
