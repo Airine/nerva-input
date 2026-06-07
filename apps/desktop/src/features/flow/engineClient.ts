@@ -1,10 +1,14 @@
 import type { FlowCandidate } from "./types";
-import { mockDecodeCandidates, mockRewriteCandidates } from "./mockData";
 
 export type EngineClientResult = {
   candidates: FlowCandidate[];
   engine: string;
   offline: boolean;
+};
+
+type EngineClientOptions = {
+  fallbackCandidates?: FlowCandidate[];
+  fallbackEngine?: string;
 };
 
 type EngineCandidatePayload = {
@@ -55,7 +59,10 @@ async function postJson(path: string, body: unknown): Promise<EngineResponsePayl
   return (await response.json()) as EngineResponsePayload;
 }
 
-export async function decodeRawInput(raw: string): Promise<EngineClientResult> {
+export async function decodeRawInput(
+  raw: string,
+  options: EngineClientOptions = {}
+): Promise<EngineClientResult> {
   try {
     const payload = await postJson("/api/engine/decode", { raw });
     const candidates =
@@ -74,14 +81,17 @@ export async function decodeRawInput(raw: string): Promise<EngineClientResult> {
     };
   } catch {
     return {
-      candidates: mockDecodeCandidates,
-      engine: "离线 Mock",
+      candidates: options.fallbackCandidates ?? [],
+      engine: options.fallbackEngine ?? "离线",
       offline: true
     };
   }
 }
 
-export async function rewriteText(text: string): Promise<EngineClientResult> {
+export async function rewriteText(
+  text: string,
+  options: EngineClientOptions = {}
+): Promise<EngineClientResult> {
   try {
     const payload = await postJson("/api/engine/rewrite", { text });
     const candidates =
@@ -100,8 +110,8 @@ export async function rewriteText(text: string): Promise<EngineClientResult> {
     };
   } catch {
     return {
-      candidates: mockRewriteCandidates,
-      engine: "离线 Mock",
+      candidates: options.fallbackCandidates ?? [],
+      engine: options.fallbackEngine ?? "离线",
       offline: true
     };
   }

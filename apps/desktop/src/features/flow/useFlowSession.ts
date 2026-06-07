@@ -17,11 +17,13 @@ import type {
 } from "./types";
 
 const maxCandidates = 5;
+const emptyCandidates: FlowCandidate[] = [];
 
 type FlowSessionOptions = {
   initialEdge?: FlowEdge;
   onCommitText?: (text: string) => void | Promise<void>;
   onCancel?: () => void | Promise<void>;
+  useDemoContent?: boolean;
 };
 
 export function candidateText(candidate: FlowCandidate | undefined) {
@@ -48,26 +50,39 @@ function segmentRaw(raw: string) {
 export function useFlowSession({
   initialEdge = "bottom",
   onCommitText,
-  onCancel
+  onCancel,
+  useDemoContent = false
 }: FlowSessionOptions = {}) {
+  const initialDecodeCandidates = useDemoContent ? mockDecodeCandidates : emptyCandidates;
+  const initialRewriteCandidates = useDemoContent ? mockRewriteCandidates : emptyCandidates;
+  const offlineEngineLabel = useDemoContent ? "离线 Mock" : "离线";
   const [phase, setPhase] = useState<FlowPhase>("armed");
   const [edge, setEdge] = useState<FlowEdge>(initialEdge);
-  const [raw, setRaw] = useState("");
+  const [raw, setRawState] = useState("");
   const [beat, setBeat] = useState(false);
   const [activeGroup, setActiveGroup] = useState<FlowGroup>("decode");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [rewriteState, setRewriteState] = useState<RewriteState>("idle");
   const [decodeCandidates, setDecodeCandidates] =
-    useState<FlowCandidate[]>(mockDecodeCandidates);
+    useState<FlowCandidate[]>(initialDecodeCandidates);
   const [rewriteCandidates, setRewriteCandidates] =
-    useState<FlowCandidate[]>(mockRewriteCandidates);
+    useState<FlowCandidate[]>(initialRewriteCandidates);
   const [engineLabel, setEngineLabel] = useState("本地服务");
   const panelTimer = useRef<number | null>(null);
   const rewriteTimer = useRef<number | null>(null);
   const beatTimer = useRef<number | null>(null);
   const decodeRequestId = useRef(0);
+  const rawRef = useRef("");
 
   const rawSegments = useMemo(() => segmentRaw(raw), [raw]);
+
+  const setRaw = useCallback((value: string | ((current: string) => string)) => {
+    setRawState((current) => {
+      const next = typeof value === "function" ? value(current) : value;
+      rawRef.current = next;
+      return next;
+    });
+  }, []);
 
   const clearTimer = (timer: React.MutableRefObject<number | null>) => {
     if (timer.current !== null) {
@@ -85,9 +100,9 @@ export function useFlowSession({
     setActiveGroup("decode");
     setSelectedIndex(0);
     setRewriteState("idle");
-    setDecodeCandidates(mockDecodeCandidates);
-    setRewriteCandidates(mockRewriteCandidates);
-  }, []);
+    setDecodeCandidates(initialDecodeCandidates);
+    setRewriteCandidates(initialRewriteCandidates);
+  }, [initialDecodeCandidates, initialRewriteCandidates, setRaw]);
 
   const cancel = useCallback(() => {
     resetSession();
@@ -104,19 +119,27 @@ export function useFlowSession({
 
   const appendText = useCallback(
     (text: string) => {
+      const nextRaw = `${rawRef.current}${text}`;
+      setRaw(nextRaw);
+      if (!nextRaw.trim()) {
+        setPhase("armed");
+        return;
+      }
       setPhase((value) => (value === "panel" ? "panel" : "typing"));
-      setRaw((value) => `${value}${text}`);
       setBeat(true);
       clearTimer(beatTimer);
       beatTimer.current = window.setTimeout(() => setBeat(false), 140);
       showPanelSoon();
     },
-    [showPanelSoon]
+    [setRaw, showPanelSoon]
   );
 
   const commit = useCallback(
     (group: FlowGroup, index: number) => {
       const source = group === "rewrite" ? rewriteCandidates : decodeCandidates;
+      if (!rawRef.current.trim()) {
+        return;
+      }
       const text = candidateText(source[index]);
       if (!text) {
         return;
@@ -127,6 +150,9 @@ export function useFlowSession({
   );
 
   const generateRewrite = useCallback(async () => {
+    if (!rawRef.current.trim()) {
+      return;
+    }
     const sourceText = candidateText(decodeCandidates[0]);
     if (!sourceText) {
       return;
@@ -134,19 +160,22 @@ export function useFlowSession({
 
     setRewriteState("loading");
     clearTimer(rewriteTimer);
-    const result = await rewriteText(sourceText);
+    const result = await rewriteText(sourceText, {
+      fallbackCandidates: initialRewriteCandidates,
+      fallbackEngine: offlineEngineLabel
+    });
     setRewriteCandidates(result.candidates);
-    setEngineLabel(result.offline ? "离线 Mock" : "Rewrite");
+    setEngineLabel(result.offline ? offlineEngineLabel : "Rewrite");
     setRewriteState("ready");
     setActiveGroup("rewrite");
     setSelectedIndex(0);
-  }, [decodeCandidates]);
+  }, [decodeCandidates, initialRewriteCandidates, offlineEngineLabel]);
 
   useEffect(() => {
     if (!raw.trim()) {
       decodeRequestId.current += 1;
-      setDecodeCandidates(mockDecodeCandidates);
-      setRewriteCandidates(mockRewriteCandidates);
+      setDecodeCandidates(initialDecodeCandidates);
+      setRewriteCandidates(initialRewriteCandidates);
       setEngineLabel("本地服务");
       return;
     }
@@ -154,19 +183,22 @@ export function useFlowSession({
     const requestId = decodeRequestId.current + 1;
     decodeRequestId.current = requestId;
     const timer = window.setTimeout(async () => {
-      const result = await decodeRawInput(raw);
+      const result = await decodeRawInput(raw, {
+        fallbackCandidates: initialDecodeCandidates,
+        fallbackEngine: offlineEngineLabel
+      });
       if (decodeRequestId.current !== requestId) {
         return;
       }
       setDecodeCandidates(result.candidates);
-      setEngineLabel(result.offline ? "离线 Mock" : result.engine);
+      setEngineLabel(result.offline ? offlineEngineLabel : result.engine);
       setRewriteState("idle");
       setActiveGroup("decode");
       setSelectedIndex(0);
     }, 180);
 
     return () => window.clearTimeout(timer);
-  }, [raw]);
+  }, [initialDecodeCandidates, initialRewriteCandidates, offlineEngineLabel, raw]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -200,8 +232,14 @@ export function useFlowSession({
 
       if (event.key === "Backspace") {
         event.preventDefault();
-        setRaw((value) => value.slice(0, -1));
-        showPanelSoon();
+        const nextRaw = rawRef.current.slice(0, -1);
+        setRaw(nextRaw);
+        if (nextRaw.trim()) {
+          showPanelSoon();
+        } else {
+          clearTimer(panelTimer);
+          setPhase("armed");
+        }
         return;
       }
 
@@ -263,6 +301,7 @@ export function useFlowSession({
     generateRewrite,
     phase,
     rewriteState,
+    setRaw,
     showPanelSoon
   ]);
 

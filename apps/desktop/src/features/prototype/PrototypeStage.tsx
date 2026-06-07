@@ -15,7 +15,8 @@ export function PrototypeStage({ initialEdge = "bottom" }: { initialEdge?: FlowE
   const [draft, setDraft] = useState("");
   const flow = useFlowSession({
     initialEdge,
-    onCommitText: setDraft
+    onCommitText: setDraft,
+    useDemoContent: true
   });
 
   return (

@@ -30,10 +30,12 @@ export function FlowOverlay(props: FlowOverlayProps) {
     return null;
   }
 
+  const shouldShowPanel = props.phase === "panel" && props.raw.trim().length > 0;
+
   return (
     <div className="flow-layer">
       <div className={`flow-anchor edge-${props.edge}`}>
-        {props.phase === "panel" ? (
+        {shouldShowPanel ? (
           <CandidatePanel
             raw={props.raw}
             rawSegments={props.rawSegments}
