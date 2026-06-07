@@ -1,5 +1,5 @@
-import { PrototypeStage } from "@/features/prototype/PrototypeStage";
+import { ElectronFlowOverlayStage } from "@/features/flow/ElectronFlowOverlayStage";
 
 export default function FlowOverlayRoute() {
-  return <PrototypeStage initialEdge="bottom" />;
+  return <ElectronFlowOverlayStage />;
 }

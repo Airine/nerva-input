@@ -30,6 +30,11 @@ body {
   overflow: hidden;
 }
 
+html:has(.overlay-root),
+body:has(.overlay-root) {
+  background: transparent;
+}
+
 button,
 input {
   font: inherit;
@@ -87,6 +92,10 @@ input {
   color: var(--text-1);
   font-family: var(--ui);
   background: var(--desk-0);
+}
+
+.bi-root.overlay-root {
+  background: transparent;
 }
 
 .desktop {
