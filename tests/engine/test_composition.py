@@ -44,6 +44,44 @@ class MappingBaselineAdapter(BaselineAdapter):
         )
 
 
+class RecordingBaselineAdapter(BaselineAdapter):
+    def __init__(self, mapping: dict[str, str] | None = None) -> None:
+        self.mapping = mapping or {}
+        self.calls: list[str] = []
+
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        self.calls.append(raw)
+        return MappingBaselineAdapter(self.mapping).decode_pinyin(raw)
+
+
+class ManualClock:
+    def __init__(self) -> None:
+        self.value = 0.0
+
+    def now(self) -> float:
+        return self.value
+
+    def advance(self, seconds: float) -> None:
+        self.value += seconds
+
+
+class AdvancingBaselineAdapter(RecordingBaselineAdapter):
+    def __init__(
+        self,
+        mapping: dict[str, str],
+        clock: ManualClock,
+        advance_seconds: float,
+    ) -> None:
+        super().__init__(mapping)
+        self.clock = clock
+        self.advance_seconds = advance_seconds
+
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        result = super().decode_pinyin(raw)
+        self.clock.advance(self.advance_seconds)
+        return result
+
+
 def test_decodes_mixed_input_with_space():
     engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
 
@@ -195,3 +233,78 @@ def test_protects_unknown_english_tokens_that_are_not_pinyin_like():
     assert candidates[0].text == "你好 hello world 你这都识别不了"
     assert any(span.raw == "hello" and span.protected for span in candidates[0].spans)
     assert any(span.raw == "world" and span.protected for span in candidates[0].spans)
+
+
+def test_space_delimited_long_sentence_calls_baseline_per_token_not_whole_sentence():
+    baseline = RecordingBaselineAdapter(
+        {
+            "zheshiyitiaotongguo": "这是一条通过",
+            "shuru": "输入",
+            "dexiaoxi": "的消息",
+            "danshiyouyuwomenmeiyou": "但是由于我们没有",
+            "wenjianmeiyouqianming": "文件没有签名",
+            "suoyiwomen": "所以我们",
+            "zai": "在",
+            "xiazaiwan": "下载完",
+            "wenjianhou": "文件后",
+            "xuyao": "需要",
+            "zijiyunxingyixie": "自己运行一些",
+            "mingling": "命令",
+            "laijiechuzhegexiangzhi": "来解除这个限制",
+        }
+    )
+    engine = CompositionEngine(baseline, EnglishLexicon.default())
+
+    candidates = engine.decode(
+        "zheshiyitiaotongguo nerva input shuru dexiaoxi "
+        "danshiyouyuwomenmeiyou apple developer id womende dmg "
+        "wenjianmeiyouqianming suoyiwomen zai xiazaiwan dmg wenjianhou xuyao "
+        "zijiyunxingyixie bash mingling laijiechuzhegexiangzhi"
+    )
+
+    assert candidates[0].text.startswith("这是一条通过 nerva input 输入 的消息")
+    assert "apple developer id" in candidates[0].text
+    assert "bash" in candidates[0].text
+    assert " ".join(baseline.calls) != "".join(baseline.calls)
+    assert " ".join(baseline.calls) not in baseline.calls
+    assert baseline.calls == [
+        "zheshiyitiaotongguo",
+        "shuru",
+        "dexiaoxi",
+        "danshiyouyuwomenmeiyou",
+        "womende",
+        "wenjianmeiyouqianming",
+        "suoyiwomen",
+        "zai",
+        "xiazaiwan",
+        "wenjianhou",
+        "xuyao",
+        "zijiyunxingyixie",
+        "mingling",
+        "laijiechuzhegexiangzhi",
+    ]
+
+
+def test_space_delimited_long_sentence_respects_global_decode_budget():
+    clock = ManualClock()
+    baseline = AdvancingBaselineAdapter(
+        {
+            "nihao": "你好",
+            "shijie": "世界",
+            "women": "我们",
+            "nimen": "你们",
+        },
+        clock,
+        advance_seconds=1.5,
+    )
+    engine = CompositionEngine(
+        baseline,
+        EnglishLexicon.default(),
+        decode_budget_seconds=2.0,
+        clock=clock.now,
+    )
+
+    candidates = engine.decode("nihao shijie women nimen")
+
+    assert candidates[0].text == "你好 世界 women nimen"
+    assert baseline.calls == ["nihao", "shijie"]

@@ -21,6 +21,7 @@ type FlowOverlayProps = {
   rewriteState: RewriteState;
   activeGroup: FlowGroup;
   selectedIndex: number;
+  notice?: string | null;
   onPick: (group: FlowGroup, index: number) => void;
   onGenerateRewrite: () => void;
 };
@@ -49,7 +50,7 @@ export function FlowOverlay(props: FlowOverlayProps) {
             onGenerateRewrite={props.onGenerateRewrite}
           />
         ) : (
-          <FlowBar phase={props.phase} raw={props.raw} beat={props.beat} />
+          <FlowBar phase={props.phase} raw={props.raw} beat={props.beat} notice={props.notice} />
         )}
       </div>
     </div>

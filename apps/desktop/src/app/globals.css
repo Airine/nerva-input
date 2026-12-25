@@ -30,6 +30,10 @@ body {
   overflow: hidden;
 }
 
+body:has(.public-page) {
+  overflow: auto;
+}
+
 html:has(.overlay-root),
 body:has(.overlay-root) {
   background: transparent;
@@ -96,6 +100,36 @@ input {
 
 .bi-root.overlay-root {
   background: transparent;
+}
+
+.desktop-shell {
+  --desktop-titlebar-safe: 38px;
+  position: relative;
+  height: 100vh;
+  overflow: hidden;
+  padding-top: var(--desktop-titlebar-safe);
+}
+
+.desktop-shell-grid {
+  height: calc(100vh - var(--desktop-titlebar-safe));
+  min-height: 0;
+}
+
+.desktop-drag-region {
+  position: fixed;
+  z-index: 80;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--desktop-titlebar-safe);
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
+.desktop-shell a,
+.desktop-shell button,
+.desktop-shell input {
+  -webkit-app-region: no-drag;
 }
 
 .desktop {
@@ -461,20 +495,22 @@ input {
 
 .flow-anchor {
   position: absolute;
-  left: 50%;
+  right: 0;
+  left: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  padding-right: var(--flow-safe-right, clamp(20px, 5vw, 88px));
+  padding-left: var(--flow-safe-left, clamp(20px, 5vw, 88px));
   pointer-events: none;
-  transform: translateX(-50%);
 }
 
 .flow-anchor.edge-top {
-  top: 34px;
+  top: var(--flow-safe-top, 48px);
 }
 
 .flow-anchor.edge-bottom {
-  bottom: 18px;
+  bottom: var(--flow-safe-bottom, 42px);
   flex-direction: column-reverse;
 }
 
@@ -491,7 +527,7 @@ input {
 .flow-bar {
   display: flex;
   min-width: 248px;
-  max-width: 560px;
+  max-width: min(560px, calc(100vw - var(--flow-safe-left, 24px) - var(--flow-safe-right, 24px) - 24px));
   height: var(--bar-h, 38px);
   align-items: center;
   gap: 10px;
@@ -570,6 +606,10 @@ input {
   font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
+}
+
+.bar-label.warning {
+  color: #ffe6a7;
 }
 
 .bar-preview {
@@ -651,8 +691,8 @@ input {
 
 .flow-panel {
   display: flex;
-  width: var(--panel-w, 540px);
-  max-height: calc(100vh - 112px);
+  width: min(var(--panel-w, 1080px), calc(100vw - var(--flow-safe-left, 24px) - var(--flow-safe-right, 24px) - 24px));
+  max-height: calc(100vh - var(--flow-safe-top, 48px) - var(--flow-safe-bottom, 42px) - 20px);
   flex-direction: column;
   overflow: hidden;
   border-radius: var(--r-panel);

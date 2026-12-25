@@ -1,7 +1,9 @@
 import os
+import tomllib
 from pathlib import Path
 
 from best_input_method.config import (
+    DEFAULT_CONFIG,
     config_path,
     env_path,
     init_app_home,
@@ -64,3 +66,10 @@ def test_init_app_home_creates_config_and_private_env(tmp_path: Path, monkeypatc
     assert "[deepseek]" in config.read_text(encoding="utf-8")
     assert "DEEPSEEK_API_KEY" in env.read_text(encoding="utf-8")
     assert env.stat().st_mode & 0o777 == 0o600
+
+
+def test_default_config_prefers_rime_and_deepseek_v4_flash():
+    payload = tomllib.loads(DEFAULT_CONFIG)
+
+    assert payload["deepseek"]["model"] == "deepseek-v4-flash"
+    assert payload["baseline"]["type"] == "rime"

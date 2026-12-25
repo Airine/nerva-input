@@ -1,0 +1,19 @@
+{
+  "name": "@nerva-input/licensing-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy:check": "node scripts/deploy-check.mjs",
+    "keys": "node scripts/generate-entitlement-keys.mjs",
+    "seed:license": "node scripts/create-seed-license.mjs",
+    "smoke:live": "node scripts/smoke-live.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260601.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

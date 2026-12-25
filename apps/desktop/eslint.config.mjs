@@ -12,8 +12,10 @@ const eslintConfig = [
     ignores: [
       ".electron/**",
       ".next/**",
+      "dist/**",
       "next-env.d.ts",
-      "node_modules/**"
+      "node_modules/**",
+      "out/**"
     ]
   },
   ...compat.extends("next/core-web-vitals", "next/typescript")

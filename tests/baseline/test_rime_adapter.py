@@ -23,6 +23,62 @@ def test_rime_adapter_reads_json_from_bridge(tmp_path: Path):
     assert result.candidates[0].source == "baseline"
 
 
+def test_rime_adapter_decodes_space_delimited_input_per_segment(tmp_path: Path):
+    calls = tmp_path / "calls.txt"
+    bridge = tmp_path / "fake_rime_bridge.py"
+    bridge.write_text(
+        "#!/usr/bin/env python\n"
+        "import json\n"
+        "import pathlib\n"
+        "import sys\n"
+        f"calls = pathlib.Path({str(calls)!r})\n"
+        "raw = sys.argv[1]\n"
+        "prior = calls.read_text(encoding='utf-8') if calls.exists() else ''\n"
+        "calls.write_text(prior + raw + '\\n', encoding='utf-8')\n"
+        "mapping = {'nihao': '你好', 'shijie': '世界'}\n"
+        "print(json.dumps({'candidates': [mapping.get(raw, raw)]}))\n",
+        encoding="utf-8",
+    )
+    bridge.chmod(0o755)
+    adapter = RimeBaselineAdapter(command=str(bridge))
+
+    result = adapter.decode_pinyin("nihao shijie")
+
+    assert calls.read_text(encoding="utf-8").splitlines() == ["nihao", "shijie"]
+    assert result.candidates[0].text == "你好 世界"
+
+
+def test_rime_adapter_keeps_space_delimited_input_when_one_segment_fails(tmp_path: Path):
+    calls = tmp_path / "calls.txt"
+    bridge = tmp_path / "fake_rime_bridge.py"
+    bridge.write_text(
+        "#!/usr/bin/env python\n"
+        "import json\n"
+        "import pathlib\n"
+        "import sys\n"
+        f"calls = pathlib.Path({str(calls)!r})\n"
+        "raw = sys.argv[1]\n"
+        "prior = calls.read_text(encoding='utf-8') if calls.exists() else ''\n"
+        "calls.write_text(prior + raw + '\\n', encoding='utf-8')\n"
+        "if raw == 'huichao':\n"
+        "    raise SystemExit(1)\n"
+        "mapping = {'wozaixie': '我在写', 'shijie': '世界'}\n"
+        "print(json.dumps({'candidates': [mapping.get(raw, raw)]}))\n",
+        encoding="utf-8",
+    )
+    bridge.chmod(0o755)
+    adapter = RimeBaselineAdapter(command=str(bridge))
+
+    result = adapter.decode_pinyin("wozaixie huichao shijie")
+
+    assert calls.read_text(encoding="utf-8").splitlines() == [
+        "wozaixie",
+        "huichao",
+        "shijie",
+    ]
+    assert result.candidates[0].text == "我在写 huichao 世界"
+
+
 def test_rime_adapter_reports_unavailable_for_missing_bridge():
     adapter = RimeBaselineAdapter(command="/no/such/rime-bridge")
 

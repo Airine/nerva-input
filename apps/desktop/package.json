@@ -1,21 +1,92 @@
 {
-  "name": "@best-input-method/desktop",
+  "name": "@nerva-input/desktop",
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": ".electron/main.cjs",
   "scripts": {
     "dev": "next dev -p 3020",
     "build": "next build",
     "electron:build": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --outdir=.electron --out-extension:.js=.cjs --external:electron",
     "electron:dev": "concurrently -k \"npm run dev\" \"wait-on http://127.0.0.1:3020 && npm run electron:build && electron .electron/main.cjs\"",
-    "typecheck": "tsc --noEmit",
+    "dist:mac": "electron-builder --mac dmg",
+    "typecheck": "rm -rf .next/types && tsc --noEmit",
     "lint": "eslint . --max-warnings=0"
   },
-  "dependencies": {
-    "next": "^15.3.3",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+  "build": {
+    "appId": "com.nerva.input",
+    "productName": "Nerva Input",
+    "asar": true,
+    "electronDist": "node_modules/electron/dist",
+    "electronVersion": "42.3.3",
+    "protocols": [
+      {
+        "name": "Nerva Input",
+        "schemes": [
+          "nerva"
+        ]
+      }
+    ],
+    "electronLanguages": [
+      "en",
+      "zh_CN",
+      "zh_TW"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "package.json",
+      ".electron/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../../build/desktop/bin",
+        "to": "bin"
+      },
+      {
+        "from": "../../build/desktop/renderer",
+        "to": "renderer"
+      },
+      {
+        "from": "../../build/desktop/config",
+        "to": "config"
+      },
+      {
+        "from": "../../build/desktop/rime-data",
+        "to": "rime-data"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false
+    },
+    "dmg": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}",
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    }
   },
+  "dependencies": {},
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.5",
     "@types/node": "^22.15.30",
@@ -24,10 +95,14 @@
     "autoprefixer": "^10.4.21",
     "concurrently": "^10.0.3",
     "electron": "^42.3.3",
+    "electron-builder": "^26.15.2",
     "esbuild": "^0.28.0",
     "eslint": "^9.28.0",
     "eslint-config-next": "^15.3.3",
+    "next": "^15.3.3",
     "postcss": "^8.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.8.3",
     "wait-on": "^9.0.10"

@@ -1,12 +1,38 @@
 from best_input_method.tui import BestInputApp
 from best_input_method.baseline import BaselineRuntime
 from best_input_method.baseline.base import BaselineAdapter, BaselineResult
+from best_input_method.core.models import Candidate, Span, SpanKind
 from best_input_method.tui.tmux import TmuxPane
 
 
 class EmptyBaselineAdapter(BaselineAdapter):
     def decode_pinyin(self, raw: str) -> BaselineResult:
         return BaselineResult(raw=raw, candidates=[], latency_ms=0.0)
+
+
+class EchoBaselineAdapter(BaselineAdapter):
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        return BaselineResult(
+            raw=raw,
+            candidates=[
+                Candidate(
+                    text=raw,
+                    spans=[
+                        Span(
+                            raw=raw,
+                            start=0,
+                            end=len(raw),
+                            kind=SpanKind.PINYIN,
+                            candidates=[raw],
+                        )
+                    ],
+                    score=10.0,
+                    score_parts={"baseline": 10.0},
+                    source="baseline",
+                )
+            ],
+            latency_ms=0.0,
+        )
 
 
 class FakeTmuxGateway:
@@ -50,6 +76,23 @@ async def test_tui_updates_candidates_on_input():
 
         candidates = app.query_one("#candidates")
         assert "我在写 code review" in str(candidates.content)
+
+
+async def test_tui_baseline_comparison_preserves_space_delimited_input():
+    app = BestInputApp(
+        baseline_runtime=BaselineRuntime(
+            adapter=EchoBaselineAdapter(),
+            name="echo",
+            status="Echo baseline for test.",
+        )
+    )
+
+    async with app.run_test() as pilot:
+        await pilot.click("#raw-input")
+        await pilot.press(*"nihao shijie")
+
+        baseline = app.query_one("#baseline")
+        assert "Baseline (echo): nihao shijie" in str(baseline.content)
 
 
 async def test_tui_layout_uses_two_main_panels_and_bottom_status_row():

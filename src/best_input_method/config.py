@@ -18,6 +18,7 @@ CONFIG_ENV_MAP = {
     ("deepseek", "timeout_seconds"): "DEEPSEEK_TIMEOUT_SECONDS",
     ("baseline", "type"): "BEST_INPUT_METHOD_BASELINE",
     ("baseline", "rime_command"): "BEST_INPUT_METHOD_RIME_COMMAND",
+    ("baseline", "rime_shared_data_dir"): "BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR",
     ("baseline", "rime_schema"): "BEST_INPUT_METHOD_RIME_SCHEMA",
     ("tmux", "send"): "BEST_INPUT_METHOD_TMUX_SEND",
     ("tmux", "enter"): "BEST_INPUT_METHOD_TMUX_ENTER",
@@ -35,9 +36,9 @@ model = "deepseek-v4-flash"
 timeout_seconds = 10
 
 [baseline]
-type = "mock"
-# type = "rime"
+type = "rime"
 # rime_command = "/absolute/path/to/best-input-rime-bridge"
+# rime_shared_data_dir = "/absolute/path/to/rime-data"
 # rime_schema = "luna_pinyin_simp"
 
 [tmux]

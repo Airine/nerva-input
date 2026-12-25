@@ -1,0 +1,18 @@
+name = "nerva-input-licensing"
+main = "src/index.ts"
+compatibility_date = "2026-06-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nerva-input-licensing"
+database_id = "replace-with-cloudflare-d1-database-id"
+
+[vars]
+PAYMENT_PROVIDER = "wechat_manual"
+PUBLIC_CHECKOUT_ORIGINS = "https://licensing.example.com"
+ADMIN_EMAIL_ALLOWLIST = "admin@example.com"
+WECHAT_QR_IMAGE_URL = ""
+RESEND_FROM_EMAIL = "Nerva Input <noreply@example.com>"
+PUBLIC_APP_URL = "http://127.0.0.1:3030"
+DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+DEEPSEEK_MODEL = "deepseek-v4-flash"

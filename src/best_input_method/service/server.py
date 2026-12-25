@@ -30,12 +30,24 @@ class EngineService:
         lexicon: EnglishLexicon,
         rewrite_provider: Callable[[str], list[str]] | None = None,
         baseline_name: str = "mock",
+        rewrite_name: str | None = None,
+        rewrite_configured: bool | None = None,
     ) -> None:
         self.baseline_name = baseline_name
+        if rewrite_provider is None:
+            deepseek_client = DeepSeekClient()
+            rewrite_provider = DeepSeekRewriteProvider(deepseek_client)
+            self.rewrite_name = rewrite_name or deepseek_client.settings.model
+            self.rewrite_configured = (
+                deepseek_client.is_configured
+                if rewrite_configured is None
+                else rewrite_configured
+            )
+        else:
+            self.rewrite_name = rewrite_name or "custom"
+            self.rewrite_configured = True if rewrite_configured is None else rewrite_configured
         self.engine = CompositionEngine(baseline, lexicon)
-        self.rewrite_engine = RewriteEngine(
-            rewrite_provider or DeepSeekRewriteProvider(DeepSeekClient())
-        )
+        self.rewrite_engine = RewriteEngine(rewrite_provider)
 
     @classmethod
     def for_test(
@@ -68,7 +80,15 @@ class EngineService:
 
     def handle(self, method: str, path: str, body: bytes) -> tuple[int, dict]:
         if method == "GET" and path == "/health":
-            return 200, {"status": "ok", "baseline": self.baseline_name}
+            return 200, {
+                "status": "ok",
+                "baseline": self.baseline_name,
+                "rewrite": {
+                    "provider": "deepseek",
+                    "model": self.rewrite_name,
+                    "configured": self.rewrite_configured,
+                },
+            }
 
         if method == "POST" and path == "/decode":
             return self._handle_decode(body)

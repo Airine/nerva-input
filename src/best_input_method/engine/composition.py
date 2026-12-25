@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from collections.abc import Callable
+from time import perf_counter
 
 from best_input_method.baseline import BaselineAdapter
 from best_input_method.core.models import Candidate, Span, SpanKind
@@ -29,9 +31,17 @@ class CompositionEngine:
         "juziyichangdazideshihouhuozheshanchudeshihoujiuhuikadun": "句子一长，打字的时候或者删除的时候就会卡顿",
     }
 
-    def __init__(self, baseline: BaselineAdapter, lexicon: EnglishLexicon) -> None:
+    def __init__(
+        self,
+        baseline: BaselineAdapter,
+        lexicon: EnglishLexicon,
+        decode_budget_seconds: float | None = 3.5,
+        clock: Callable[[], float] = perf_counter,
+    ) -> None:
         self.baseline = baseline
         self.lexicon = lexicon
+        self.decode_budget_seconds = decode_budget_seconds
+        self.clock = clock
 
     def decode(self, raw: str) -> list[Candidate]:
         compact_raw = raw.replace(" ", "")
@@ -42,6 +52,7 @@ class CompositionEngine:
                 self._fallback_candidate(raw)
             ]
 
+        decode_started_at = self.clock()
         parts: list[str] = []
         spans: list[Span] = []
         score_parts: dict[str, float] = {}
@@ -60,7 +71,7 @@ class CompositionEngine:
                 continue
 
             self._append_pinyin_segment(
-                token.raw, token.start, parts, spans, score_parts
+                token.raw, token.start, decode_started_at, parts, spans, score_parts
             )
             token_index += 1
 
@@ -91,6 +102,7 @@ class CompositionEngine:
         self,
         raw: str,
         start: int,
+        started_at: float,
         parts: list[str],
         spans: list[Span],
         score_parts: dict[str, float],
@@ -114,7 +126,18 @@ class CompositionEngine:
             score_parts["domain_phrase"] = score_parts.get("domain_phrase", 0.0) + 12.0
             return
 
-        baseline_candidates = self.baseline.decode_pinyin(raw).candidates
+        if self._decode_budget_exceeded(started_at):
+            candidate = self._fallback_candidate(raw, start)
+            parts.append(candidate.text)
+            spans.extend(candidate.spans)
+            for name, score in candidate.score_parts.items():
+                score_parts[name] = score_parts.get(name, 0.0) + score
+            return
+
+        try:
+            baseline_candidates = self.baseline.decode_pinyin(raw).candidates
+        except Exception:
+            baseline_candidates = []
         candidate = (
             baseline_candidates[0]
             if baseline_candidates
@@ -137,6 +160,12 @@ class CompositionEngine:
             )
             for span in spans
         ]
+
+    def _decode_budget_exceeded(self, started_at: float) -> bool:
+        return (
+            self.decode_budget_seconds is not None
+            and self.clock() - started_at >= self.decode_budget_seconds
+        )
 
     def _tokens(self, raw: str) -> list[_Token]:
         tokens: list[_Token] = []

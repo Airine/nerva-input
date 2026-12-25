@@ -1,0 +1,19 @@
+# Copy to .dev.vars for local Wrangler development. Do not commit .dev.vars.
+
+STRIPE_SECRET_KEY=sk_test_replace_me
+STRIPE_WEBHOOK_SECRET=whsec_replace_me
+DEEPSEEK_API_KEY=sk_replace_me
+RESEND_API_KEY=re_replace_me
+LICENSE_KEY_PEPPER=replace-with-random-stable-32-byte-secret
+ENTITLEMENT_PRIVATE_KEY={"kty":"EC","crv":"P-256","x":"...","y":"...","d":"...","ext":true,"key_ops":["sign"]}
+
+STRIPE_PRICE_ID=price_replace_me
+PUBLIC_CHECKOUT_ORIGINS=https://nerva.input,https://nerva-input.pages.dev
+RESEND_FROM_EMAIL=Nerva Input <login@nerva.input>
+PUBLIC_APP_URL=http://127.0.0.1:3030
+ADMIN_EMAIL_ALLOWLIST=admin@example.com
+CF_ACCESS_TEAM_DOMAIN=https://your-team.cloudflareaccess.com
+CF_ACCESS_AUD=replace-with-access-aud
+
+DEEPSEEK_BASE_URL=https://api.deepseek.com
+DEEPSEEK_MODEL=deepseek-v4-flash

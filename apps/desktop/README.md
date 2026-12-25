@@ -1,6 +1,6 @@
-# Best Input Desktop
+# Nerva Input Desktop
 
-Electron + Next.js desktop shell for the Best Input Flow Bar companion.
+Electron + Next.js desktop shell for the Nerva Input Flow Bar companion.
 
 ## Browser Prototype
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { decodeRawInput, rewriteText } from "./engineClient";
+import { defaultAutoRewriteDelayMs } from "./settings";
 import {
   mockDecodeCandidates,
   mockRewriteCandidates,
@@ -21,6 +22,7 @@ const emptyCandidates: FlowCandidate[] = [];
 
 type FlowSessionOptions = {
   autoRewrite?: boolean;
+  autoRewriteDelayMs?: number;
   initialEdge?: FlowEdge;
   onCommitText?: (text: string) => void | Promise<void>;
   onCancel?: () => void | Promise<void>;
@@ -50,6 +52,7 @@ function segmentRaw(raw: string) {
 
 export function useFlowSession({
   autoRewrite = true,
+  autoRewriteDelayMs = defaultAutoRewriteDelayMs,
   initialEdge = "bottom",
   onCommitText,
   onCancel,
@@ -76,6 +79,7 @@ export function useFlowSession({
   const beatTimer = useRef<number | null>(null);
   const decodeRequestId = useRef(0);
   const rewriteRequestId = useRef(0);
+  const commitInFlight = useRef(false);
   const rewrittenSourceRef = useRef("");
   const rawRef = useRef("");
 
@@ -101,7 +105,9 @@ export function useFlowSession({
     clearTimer(rewriteTimer);
     clearTimer(autoRewriteTimer);
     clearTimer(beatTimer);
+    decodeRequestId.current += 1;
     rewriteRequestId.current += 1;
+    commitInFlight.current = false;
     rewrittenSourceRef.current = "";
     setPhase("armed");
     setRaw("");
@@ -142,19 +148,54 @@ export function useFlowSession({
     [setRaw, showPanelSoon]
   );
 
+  const resolveDecodeCandidateForCommit = useCallback(async (index: number) => {
+    const source = decodeCandidates[index] ?? decodeCandidates[0];
+    if (source) {
+      return source;
+    }
+
+    const rawInput = rawRef.current.trim();
+    if (!rawInput) {
+      return undefined;
+    }
+
+    const result = await decodeRawInput(rawInput, {
+      fallbackCandidates: initialDecodeCandidates,
+      fallbackEngine: offlineEngineLabel
+    });
+    setDecodeCandidates(result.candidates);
+    setEngineLabel(result.offline ? offlineEngineLabel : result.engine);
+    return result.candidates[index] ?? result.candidates[0];
+  }, [decodeCandidates, initialDecodeCandidates, offlineEngineLabel]);
+
   const commit = useCallback(
     (group: FlowGroup, index: number) => {
-      const source = group === "rewrite" ? rewriteCandidates : decodeCandidates;
-      if (!rawRef.current.trim()) {
+      if (!rawRef.current.trim() || commitInFlight.current) {
         return;
       }
-      const text = candidateText(source[index]);
-      if (!text) {
-        return;
-      }
-      void Promise.resolve(onCommitText?.(text)).finally(resetSession);
+
+      commitInFlight.current = true;
+      void (async () => {
+        try {
+          const candidate =
+            group === "rewrite"
+              ? rewriteCandidates[index] ?? rewriteCandidates[0]
+              : await resolveDecodeCandidateForCommit(index);
+          const text = candidateText(candidate);
+          if (!text) {
+            return;
+          }
+
+          await Promise.resolve(onCommitText?.(text));
+        } catch (error) {
+          console.error("[Nerva Input] commit failed:", error);
+        } finally {
+          commitInFlight.current = false;
+          resetSession();
+        }
+      })();
     },
-    [decodeCandidates, onCommitText, resetSession, rewriteCandidates]
+    [onCommitText, resetSession, resolveDecodeCandidateForCommit, rewriteCandidates]
   );
 
   const runRewrite = useCallback(async (
@@ -240,10 +281,10 @@ export function useFlowSession({
 
     autoRewriteTimer.current = window.setTimeout(() => {
       void runRewrite(sourceText, { activateGroup: false });
-    }, 520);
+    }, autoRewriteDelayMs);
 
     return () => clearTimer(autoRewriteTimer);
-  }, [autoRewrite, decodeCandidates, raw, runRewrite]);
+  }, [autoRewrite, autoRewriteDelayMs, decodeCandidates, raw, runRewrite]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -307,7 +348,7 @@ export function useFlowSession({
 
       if (event.key === "Enter") {
         event.preventDefault();
-        commit("decode", 0);
+        commit(activeGroup, selectedIndex);
         return;
       }
 
@@ -346,6 +387,7 @@ export function useFlowSession({
     generateRewrite,
     phase,
     rewriteState,
+    selectedIndex,
     setRaw,
     showPanelSoon
   ]);
@@ -374,6 +416,7 @@ export function useFlowSession({
     rewriteCandidates,
     rewriteState,
     selectedIndex,
+    resetSession,
     setDecodeCandidates,
     setEdge,
     setEngineLabel,

@@ -31,6 +31,14 @@ class RaisingBaselineAdapter(BaselineAdapter):
         raise RuntimeError("baseline failed")
 
 
+class PartiallyFailingBaselineAdapter(BaselineAdapter):
+    def decode_pinyin(self, raw: str) -> BaselineResult:
+        if raw == "huichao":
+            raise RuntimeError("rime segment timed out")
+
+        return MockBaselineAdapter().decode_pinyin(raw)
+
+
 class RaisingRewriteProvider:
     def __call__(self, text: str) -> list[str]:
         raise RuntimeError("rewrite failed")
@@ -123,6 +131,20 @@ def test_decode_returns_error_response_when_engine_raises():
     assert payload["status"] == "error"
     assert payload["candidates"] == []
     assert "latency_ms" in payload
+
+
+def test_decode_keeps_space_delimited_sentence_online_when_one_segment_fails():
+    service = EngineService.for_test(
+        baseline=PartiallyFailingBaselineAdapter(),
+        lexicon=EnglishLexicon.default(),
+    )
+    body = json.dumps({"raw": "wozaixie huichao code review"}).encode()
+
+    status, payload = service.handle("POST", "/decode", body)
+
+    assert status == 200
+    assert payload["status"] == "ok"
+    assert payload["candidates"][0]["text"] == "我在写 huichao code review"
 
 
 def test_decode_limits_candidates_from_options():

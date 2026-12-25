@@ -483,7 +483,13 @@ class BestInputApp(App):
         return "\n".join(lines)
 
     def _format_baseline(self, raw: str) -> str:
-        baseline_candidates = self.engine.baseline.decode_pinyin(raw.replace(" ", "")).candidates
+        try:
+            baseline_candidates = self.engine.baseline.decode_pinyin(raw).candidates
+        except Exception as error:
+            return (
+                f"Baseline ({self.baseline_runtime.name}): unavailable ({type(error).__name__}).\n"
+                f"{self.baseline_runtime.status}"
+            )
         if not baseline_candidates:
             return (
                 f"Baseline ({self.baseline_runtime.name}): No baseline candidates.\n"

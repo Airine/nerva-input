@@ -5,9 +5,10 @@ type FlowBarProps = {
   phase: FlowPhase;
   raw: string;
   beat: boolean;
+  notice?: string | null;
 };
 
-export function FlowBar({ phase, raw, beat }: FlowBarProps) {
+export function FlowBar({ phase, raw, beat, notice }: FlowBarProps) {
   const armed = phase === "armed";
   const compactRaw = raw.replace(/\s/g, "");
 
@@ -15,7 +16,9 @@ export function FlowBar({ phase, raw, beat }: FlowBarProps) {
     <div className={`flow-surface flow-bar${armed ? " armed" : ""}`}>
       <ComposeGlyph />
       {armed ? (
-        <span className="bar-label">Flow Input · 开始输入</span>
+        <span className={`bar-label${notice ? " warning" : ""}`}>
+          {notice ?? "Flow Input · 开始输入"}
+        </span>
       ) : (
         <span className="bar-preview">
           <span className="seg">{raw.replace(/ /g, "\u2002")}</span>

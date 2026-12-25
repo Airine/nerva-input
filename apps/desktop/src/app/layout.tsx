@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Best Input",
-  description: "Best Input desktop companion"
+  title: "Nerva Input",
+  description: "Nerva Input desktop companion"
 };
 
 export default function RootLayout({

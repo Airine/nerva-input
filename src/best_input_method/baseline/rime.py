@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import subprocess
 from time import perf_counter
@@ -20,15 +21,12 @@ class RimeBaselineAdapter(BaselineAdapter):
         if not self.command or not shutil.which(self.command):
             raise RimeUnavailable("Rime bridge is not configured.")
 
+        segments = self._segments(raw)
+        if len(segments) > 1:
+            return self._decode_space_delimited(raw, segments)
+
         start = perf_counter()
-        completed = subprocess.run(
-            [self.command, raw],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=self.timeout_seconds,
-        )
-        texts = self._parse_candidates(completed.stdout)
+        texts = self._run_bridge(raw)
         candidates = [
             Candidate(
                 text=text,
@@ -52,6 +50,66 @@ class RimeBaselineAdapter(BaselineAdapter):
             candidates=candidates,
             latency_ms=(perf_counter() - start) * 1000,
         )
+
+    def _decode_space_delimited(
+        self, raw: str, segments: list[tuple[str, int, int]]
+    ) -> BaselineResult:
+        start = perf_counter()
+        parts: list[str] = []
+        spans: list[Span] = []
+        score = 0.0
+
+        for segment, segment_start, segment_end in segments:
+            segment_score = 10.0
+            try:
+                texts = self._run_bridge(segment)
+                text = texts[0] if texts else segment
+            except (OSError, subprocess.SubprocessError):
+                text = segment
+                segment_score = 0.0
+
+            if text == segment:
+                segment_score = 0.0
+
+            parts.append(text)
+            spans.append(
+                Span(
+                    raw=segment,
+                    start=segment_start,
+                    end=segment_end,
+                    kind=SpanKind.PINYIN if segment_score > 0 else SpanKind.UNKNOWN,
+                    candidates=[text],
+                )
+            )
+            score += segment_score
+
+        text = " ".join(parts)
+        return BaselineResult(
+            raw=raw,
+            candidates=[
+                Candidate(
+                    text=text,
+                    spans=spans,
+                    score=score,
+                    score_parts={"baseline": score},
+                    source="baseline",
+                )
+            ],
+            latency_ms=(perf_counter() - start) * 1000,
+        )
+
+    def _run_bridge(self, raw: str) -> list[str]:
+        completed = subprocess.run(
+            [self.command, raw],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=self.timeout_seconds,
+        )
+        return self._parse_candidates(completed.stdout)
+
+    def _segments(self, raw: str) -> list[tuple[str, int, int]]:
+        return [(match.group(0), match.start(), match.end()) for match in re.finditer(r"\S+", raw)]
 
     def _parse_candidates(self, output: str) -> list[str]:
         output = output.strip()
