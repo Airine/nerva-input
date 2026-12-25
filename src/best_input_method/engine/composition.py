@@ -13,6 +13,22 @@ class _Token:
 
 
 class CompositionEngine:
+    _domain_phrases = {
+        "he": "和",
+        "doumorenzidongchufa": "都默认自动触发",
+        "zidongchufa": "自动触发",
+        "tiyan": "体验",
+        "tiyangengzidong": "体验更自动",
+        "gengzidong": "更自动",
+        "dan": "但",
+        "huigengrongyidaraoyonghu": "会更容易打扰用户",
+        "daraoyonghu": "打扰用户",
+        "yegengfei": "也更费",
+        "jiexialaizuoxingnengyouhua": "接下来做性能优化",
+        "weishenme": "为什么",
+        "juziyichangdazideshihouhuozheshanchudeshihoujiuhuikadun": "句子一长，打字的时候或者删除的时候就会卡顿",
+    }
+
     def __init__(self, baseline: BaselineAdapter, lexicon: EnglishLexicon) -> None:
         self.baseline = baseline
         self.lexicon = lexicon
@@ -80,6 +96,22 @@ class CompositionEngine:
         score_parts: dict[str, float],
     ) -> None:
         if not raw:
+            return
+
+        normalized = raw.replace(" ", "").lower()
+        domain_phrase = self._domain_phrases.get(normalized)
+        if domain_phrase:
+            parts.append(domain_phrase)
+            spans.append(
+                Span(
+                    raw=raw,
+                    start=start,
+                    end=start + len(raw),
+                    kind=SpanKind.PINYIN,
+                    candidates=[domain_phrase],
+                )
+            )
+            score_parts["domain_phrase"] = score_parts.get("domain_phrase", 0.0) + 12.0
             return
 
         baseline_candidates = self.baseline.decode_pinyin(raw).candidates

@@ -14,6 +14,8 @@ class EnglishLexicon:
                 "claude code",
                 "lm studio",
                 "deepseek",
+                "rerank",
+                "rewrite",
                 "baseline",
                 "builtin",
                 "cursor",
@@ -27,6 +29,7 @@ class EnglishLexicon:
                 "tui",
                 "llm",
                 "api",
+                "token",
             }
         )
 

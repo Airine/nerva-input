@@ -116,3 +116,48 @@ def test_returns_fallback_candidate_when_baseline_has_no_candidates():
     )
     assert candidates[0].spans[0].kind == SpanKind.UNKNOWN
     assert any(span.raw == "rime" and span.protected for span in candidates[0].spans)
+
+
+def test_protects_technical_english_and_domain_phrases_in_sentence():
+    engine = CompositionEngine(EmptyBaselineAdapter(), EnglishLexicon.default())
+
+    candidates = engine.decode(
+        "rerank he rewrite doumorenzidongchufa tiyan gengzidong dan rewrite "
+        "huigengrongyidaraoyonghu yegengfei token"
+    )
+
+    assert (
+        candidates[0].text
+        == "rerank 和 rewrite 都默认自动触发 体验 更自动 但 rewrite 会更容易打扰用户 也更费 token"
+    )
+    assert any(span.raw == "rerank" and span.protected for span in candidates[0].spans)
+    assert any(span.raw == "rewrite" and span.protected for span in candidates[0].spans)
+    assert any(span.raw == "token" and span.protected for span in candidates[0].spans)
+
+
+def test_decodes_screenshot_sentence_with_compact_domain_phrase():
+    engine = CompositionEngine(EmptyBaselineAdapter(), EnglishLexicon.default())
+
+    candidates = engine.decode(
+        "rerank he rewrite doumorenzidongchufa tiyangengzidong dan rewrite "
+        "huigengrongyidaraoyonghu yegengfei token"
+    )
+
+    assert (
+        candidates[0].text
+        == "rerank 和 rewrite 都默认自动触发 体验更自动 但 rewrite 会更容易打扰用户 也更费 token"
+    )
+
+
+def test_decodes_long_sentence_condition_without_wrong_yichang_candidate():
+    engine = CompositionEngine(EmptyBaselineAdapter(), EnglishLexicon.default())
+
+    candidates = engine.decode(
+        "jiexialaizuoxingnengyouhua weishenme "
+        "juziyichangdazideshihouhuozheshanchudeshihoujiuhuikadun"
+    )
+
+    assert (
+        candidates[0].text
+        == "接下来做性能优化 为什么 句子一长，打字的时候或者删除的时候就会卡顿"
+    )
