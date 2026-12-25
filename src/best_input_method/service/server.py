@@ -4,7 +4,11 @@ from time import perf_counter
 
 from pydantic import ValidationError
 
-from best_input_method.baseline import BaselineAdapter, MockBaselineAdapter
+from best_input_method.baseline import (
+    BaselineAdapter,
+    MockBaselineAdapter,
+    create_baseline_runtime,
+)
 from best_input_method.engine import CompositionEngine
 from best_input_method.lexicon import EnglishLexicon
 from best_input_method.service.models import DecodeRequest, DecodeResponse
@@ -93,7 +97,12 @@ def make_http_server(
     host: str = "127.0.0.1",
     port: int = 8765,
 ) -> ThreadingHTTPServer:
-    service = EngineService.for_test()
+    baseline_runtime = create_baseline_runtime()
+    service = EngineService(
+        baseline=baseline_runtime.adapter,
+        lexicon=EnglishLexicon.default(),
+        baseline_name=baseline_runtime.name,
+    )
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
@@ -123,6 +132,7 @@ def make_http_server(
         def log_message(self, format: str, *args: object) -> None:
             return
 
+    Handler.service = service
     return ThreadingHTTPServer((host, port), Handler)
 
 

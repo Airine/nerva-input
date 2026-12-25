@@ -58,6 +58,7 @@ timeout_seconds = 10
 type = "rime"
 rime_command = "/absolute/path/to/best-input-rime-bridge"
 rime_schema = "luna_pinyin_simp"
+rime_shared_data_dir = "/absolute/path/to/rime-data"
 
 [tmux]
 send = true
@@ -96,14 +97,32 @@ python -m best_input_method eval fixtures/composition_cases.jsonl
 scripts/smoke-macos-product.sh
 ```
 
+The default smoke builds and tests the native `BestInputIME` plus `BestInputCompanion` path without changing local input-source state. To also install and diagnose the local macOS input source:
+
+```bash
+BEST_INPUT_SMOKE_INSTALL=1 scripts/smoke-macos-product.sh
+```
+
+To additionally probe whether the current login session can switch to Best Input:
+
+```bash
+BEST_INPUT_SMOKE_INSTALL=1 BEST_INPUT_SMOKE_PROBE=1 scripts/smoke-macos-product.sh
+```
+
+Run the native IME real-app acceptance gate:
+
+```bash
+scripts/verify-native-ime-e2e.sh
+```
+
 ## macOS IME Development
 
 ```bash
-scripts/build-macos-ime.sh
-scripts/install-macos-ime.sh
+scripts/build-best-input-ime-app.sh
+scripts/install-best-input-ime.sh
 ```
 
-After installing, open System Settings > Keyboard > Text Input and add Best Input.
+After installing, open System Settings > Keyboard > Input Sources and confirm Best Input if macOS does not immediately allow selecting it.
 
 ## macOS Companion Development
 

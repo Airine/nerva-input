@@ -1,6 +1,6 @@
 import Foundation
 
-struct EngineCandidate: Decodable {
+struct EngineCandidate: Decodable, Equatable {
     let text: String
     let source: String?
     let score: Double?
@@ -19,12 +19,14 @@ struct DecodeResponse: Decodable {
 }
 
 final class EngineClient {
+    static let defaultTimeout: TimeInterval = 1.0
+
     private let endpoint: URL
     private let timeout: TimeInterval
 
     init(
         endpoint: URL = URL(string: "http://127.0.0.1:8765")!,
-        timeout: TimeInterval = 0.05
+        timeout: TimeInterval = EngineClient.defaultTimeout
     ) {
         self.endpoint = endpoint
         self.timeout = timeout

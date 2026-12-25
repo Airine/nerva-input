@@ -12,6 +12,9 @@
 		BIM000000000000000000003 /* EngineClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000013 /* EngineClient.swift */; };
 		BIM000000000000000000004 /* BestInput.tiff in Resources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000014 /* BestInput.tiff */; };
 		BIM000000000000000000005 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000016 /* InfoPlist.strings */; };
+		BIM000000000000000000006 /* BestInputComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000017 /* BestInputComposition.swift */; };
+		BIM000000000000000000007 /* FlowBarSnapshotPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */; };
+		BIM000000000000000000008 /* BestInputInputSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000019 /* BestInputInputSession.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -22,6 +25,9 @@
 		BIM000000000000000000014 /* BestInput.tiff */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = BestInput.tiff; sourceTree = "<group>"; };
 		BIM000000000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		BIM000000000000000000016 /* InfoPlist.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		BIM000000000000000000017 /* BestInputComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputComposition.swift; sourceTree = "<group>"; };
+		BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowBarSnapshotPublisher.swift; sourceTree = "<group>"; };
+		BIM000000000000000000019 /* BestInputInputSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputInputSession.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,7 +56,10 @@
 				BIM000000000000000000016 /* InfoPlist.strings */,
 				BIM000000000000000000011 /* main.swift */,
 				BIM000000000000000000012 /* BestInputController.swift */,
+				BIM000000000000000000017 /* BestInputComposition.swift */,
+				BIM000000000000000000019 /* BestInputInputSession.swift */,
 				BIM000000000000000000013 /* EngineClient.swift */,
+				BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */,
 				BIM000000000000000000014 /* BestInput.tiff */,
 			);
 			path = Sources/BestInputIME;
@@ -136,7 +145,10 @@
 			files = (
 				BIM000000000000000000001 /* main.swift in Sources */,
 				BIM000000000000000000002 /* BestInputController.swift in Sources */,
+				BIM000000000000000000006 /* BestInputComposition.swift in Sources */,
+				BIM000000000000000000008 /* BestInputInputSession.swift in Sources */,
 				BIM000000000000000000003 /* EngineClient.swift in Sources */,
+				BIM000000000000000000007 /* FlowBarSnapshotPublisher.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -147,6 +159,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_ENTITLEMENTS = Sources/BestInputIME/BestInputIMEExtension.entitlements;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -175,6 +188,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_ENTITLEMENTS = Sources/BestInputIME/BestInputIMEExtension.entitlements;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;

@@ -15,17 +15,16 @@ class BaselineRuntime:
 
 
 def create_baseline_runtime() -> BaselineRuntime:
-    requested = os.environ.get("BEST_INPUT_METHOD_BASELINE", "mock").lower()
+    requested = os.environ.get("BEST_INPUT_METHOD_BASELINE", "rime").lower()
     if requested == "rime":
         command = os.environ.get("BEST_INPUT_METHOD_RIME_COMMAND")
         adapter = RimeBaselineAdapter(command=command)
         try:
             adapter.decode_pinyin("wo")
         except (RimeUnavailable, OSError, subprocess.SubprocessError):
-            return BaselineRuntime(
-                adapter=MockBaselineAdapter(),
-                name="mock",
-                status="Rime baseline unavailable; using mock baseline.",
+            raise RimeUnavailable(
+                "Rime baseline unavailable. Configure BEST_INPUT_METHOD_RIME_COMMAND "
+                "or set BEST_INPUT_METHOD_BASELINE=mock explicitly for tests."
             )
         return BaselineRuntime(
             adapter=adapter,

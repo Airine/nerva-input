@@ -1,116 +1,132 @@
 import AppKit
 import InputMethodKit
 
-private enum KeyCode {
-    static let `return` = 36
-    static let escape = 53
-    static let delete = 51
-    static let space = 49
-}
-
 @objc(BestInputController)
 final class BestInputController: IMKInputController {
     private let engineClient = EngineClient()
-    private var buffer = ""
-    private var candidates: [EngineCandidate] = []
+    private let flowBarPublisher = FlowBarSnapshotPublisher()
+    private lazy var inputSession = BestInputInputSession { [engineClient] raw in
+        raw.isEmpty ? [] : engineClient.decode(raw: raw)
+    }
 
     override func inputText(_ string: String!, key keyCode: Int, modifiers flags: Int, client sender: Any!) -> Bool {
-        if keyCode == KeyCode.return {
-            guard !buffer.isEmpty else {
-                return false
-            }
-            commitComposition(sender)
-            return true
-        }
+        debugLog("inputText string=\(string ?? "nil") keyCode=\(keyCode) flags=\(flags)")
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(flags))
+        return route(characters: string, keyCode: keyCode, modifiers: modifiers, client: sender as? IMKTextInput)
+    }
 
-        if keyCode == KeyCode.escape {
-            guard !buffer.isEmpty else {
-                return false
-            }
-            clearComposition(client: sender as? IMKTextInput)
-            return true
-        }
-
-        if keyCode == KeyCode.delete {
-            guard !buffer.isEmpty else {
-                return false
-            }
-            buffer.removeLast()
-            refreshComposition(client: sender as? IMKTextInput)
-            return true
-        }
-
-        guard let string, !string.isEmpty else {
+    override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        guard let event, event.type == .keyDown else {
             return false
         }
 
-        if let index = candidateIndex(for: string) {
-            if let client = sender as? IMKTextInput {
-                client.insertText(
-                    candidates[index].text,
-                    replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
-                )
-            }
-            buffer = ""
-            candidates = []
-            return true
+        debugLog("handleEvent characters=\(event.characters ?? "nil") keyCode=\(event.keyCode) modifiers=\(event.modifierFlags.rawValue)")
+        return route(
+            characters: event.characters,
+            keyCode: Int(event.keyCode),
+            modifiers: event.modifierFlags,
+            client: sender as? IMKTextInput
+        )
+    }
+
+    /// Decides, at the IMK boundary, whether a key event belongs to the composition
+    /// or should be handed back to the focused app. Keeping this gate here (rather than
+    /// inside `BestInputInputSession`) means shortcuts and navigation keys never start
+    /// or corrupt a composition, so the host app keeps full control of the keyboard.
+    private func route(characters: String?, keyCode: Int, modifiers: NSEvent.ModifierFlags, client: IMKTextInput?) -> Bool {
+        let hasShortcutModifier = !modifiers.intersection([.command, .control]).isEmpty
+        guard BestInputKeyGate.feedsComposition(
+            characters: characters,
+            keyCode: keyCode,
+            hasShortcutModifier: hasShortcutModifier
+        ) else {
+            // Shortcuts (⌘C/⌃A) and navigation keys (arrows, function keys) belong to the
+            // host app. Commit any in-flight composition first so the key acts on settled
+            // text, then hand the event back without consuming it.
+            return passThroughCommitting(client: client)
         }
 
-        buffer.append(string)
-        refreshComposition(client: sender as? IMKTextInput)
-        return true
+        return apply(inputSession.handleText(characters, keyCode: keyCode), client: client)
+    }
+
+    private func passThroughCommitting(client: IMKTextInput?) -> Bool {
+        guard !inputSession.composition.isEmpty else {
+            return false
+        }
+
+        _ = apply(inputSession.handleText(nil, keyCode: BestInputKeyCode.return), client: client)
+        return false
+    }
+
+    override func didCommand(by selector: Selector!, client sender: Any!) -> Bool {
+        debugLog("didCommand selector=\(selector.map { NSStringFromSelector($0) } ?? "nil")")
+        let keyCode: Int
+        switch selector {
+        case Selector(("insertSpace:")):
+            keyCode = BestInputKeyCode.space
+        case #selector(NSResponder.insertNewline(_:)):
+            keyCode = BestInputKeyCode.return
+        case #selector(NSResponder.insertTab(_:)):
+            keyCode = BestInputKeyCode.tab
+        case #selector(NSResponder.deleteBackward(_:)):
+            keyCode = BestInputKeyCode.delete
+        case #selector(NSResponder.cancelOperation(_:)):
+            keyCode = BestInputKeyCode.escape
+        default:
+            return false
+        }
+
+        return apply(inputSession.handleText(nil, keyCode: keyCode), client: sender as? IMKTextInput)
     }
 
     override func commitComposition(_ sender: Any!) {
-        guard !buffer.isEmpty else {
+        debugLog("commitComposition")
+        _ = apply(inputSession.handleText(nil, keyCode: BestInputKeyCode.return), client: sender as? IMKTextInput)
+    }
+
+    private func apply(_ action: BestInputSessionAction, client: IMKTextInput?) -> Bool {
+        debugLog("action=\(action)")
+        switch action {
+        case .passThrough:
+            return false
+        case let .updateMarkedText(display, snapshot):
+            flowBarPublisher.publish(snapshot)
+            client?.setMarkedText(
+                display,
+                selectionRange: NSRange(location: display.utf16.count, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+            )
+            return true
+        case let .commit(text):
+            client?.insertText(
+                text,
+                replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+            )
+            flowBarPublisher.clear()
+            return true
+        case .clearMarkedText:
+            flowBarPublisher.clear()
+            client?.setMarkedText(
+                "",
+                selectionRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
+            )
+            return true
+        }
+    }
+
+    private func debugLog(_ message: String) {
+        let path = "/tmp/bestinput-ime-debug-events"
+        guard FileManager.default.fileExists(atPath: path) else {
             return
         }
 
-        if let client = sender as? IMKTextInput {
-            client.insertText(
-                currentCompositionText(),
-                replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
-            )
+        let line = "\(Date()) \(message)\n"
+        if let data = line.data(using: .utf8),
+           let handle = FileHandle(forWritingAtPath: path) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
         }
-        buffer = ""
-        candidates = []
-    }
-
-    private func clearComposition(client: IMKTextInput?) {
-        buffer = ""
-        candidates = []
-        client?.setMarkedText(
-            "",
-            selectionRange: NSRange(location: 0, length: 0),
-            replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
-        )
-    }
-
-    private func refreshComposition(client: IMKTextInput?) {
-        if buffer.isEmpty {
-            candidates = []
-        } else {
-            candidates = engineClient.decode(raw: buffer)
-        }
-
-        let display = currentCompositionText()
-        client?.setMarkedText(
-            display,
-            selectionRange: NSRange(location: display.utf16.count, length: 0),
-            replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
-        )
-    }
-
-    private func currentCompositionText() -> String {
-        candidates.first?.text ?? buffer
-    }
-
-    private func candidateIndex(for string: String) -> Int? {
-        guard string.count == 1, let digit = Int(string), digit >= 1, digit <= 9 else {
-            return nil
-        }
-
-        let index = digit - 1
-        return index < candidates.count ? index : nil
     }
 }

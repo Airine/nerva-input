@@ -10,6 +10,15 @@ def test_mock_baseline_decodes_known_pinyin():
     assert result.latency_ms >= 0
 
 
+def test_mock_baseline_decodes_basic_pinyin_candidates():
+    adapter = MockBaselineAdapter()
+
+    assert adapter.decode_pinyin("nihao").candidates[0].text == "你好"
+    assert adapter.decode_pinyin("nihaoa").candidates[0].text == "你好啊"
+    assert adapter.decode_pinyin("buxiang").candidates[0].text == "不想"
+    assert adapter.decode_pinyin("bu xiang").candidates[0].text == "不想"
+
+
 def test_mock_baseline_decodes_demo_pinyin_segments():
     adapter = MockBaselineAdapter()
 

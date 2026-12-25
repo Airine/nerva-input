@@ -4,6 +4,7 @@ import pytest
 
 from best_input_method.baseline import (
     BaselineAdapter,
+    BaselineRuntime,
     BaselineResult,
     MockBaselineAdapter,
 )
@@ -38,6 +39,38 @@ def test_health_returns_ok():
     assert status == 200
     assert payload["status"] == "ok"
     assert payload["baseline"] == "mock"
+
+
+def test_make_http_server_uses_configured_baseline_runtime(monkeypatch):
+    class ConfiguredBaselineAdapter(BaselineAdapter):
+        def decode_pinyin(self, raw: str) -> BaselineResult:
+            return BaselineResult(
+                raw=raw,
+                candidates=[Candidate(text="配置候选")],
+                latency_ms=0.0,
+            )
+
+    monkeypatch.setattr(
+        service_server,
+        "create_baseline_runtime",
+        lambda: BaselineRuntime(
+            adapter=ConfiguredBaselineAdapter(),
+            name="configured",
+            status="configured baseline",
+        ),
+    )
+
+    with service_server.make_http_server(host="127.0.0.1", port=0) as httpd:
+        service = httpd.RequestHandlerClass.service
+
+    status, payload = service.handle("GET", "/health", b"")
+    assert status == 200
+    assert payload["baseline"] == "configured"
+
+    body = json.dumps({"raw": "nihao"}).encode()
+    status, payload = service.handle("POST", "/decode", body)
+    assert status == 200
+    assert payload["candidates"][0]["text"] == "配置候选"
 
 
 def test_decode_uses_composition_engine():

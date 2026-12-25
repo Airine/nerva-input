@@ -70,6 +70,15 @@ def test_decodes_chinese_only_through_baseline():
     assert candidates[0].source == "baseline"
 
 
+def test_decodes_space_delimited_pinyin_phrase_through_compact_baseline():
+    engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
+
+    candidates = engine.decode("bu xiang")
+
+    assert candidates[0].text == "不想"
+    assert candidates[0].source == "baseline"
+
+
 def test_decodes_adjacent_english_tokens_with_spaces():
     engine = CompositionEngine(MockBaselineAdapter(), EnglishLexicon.default())
 

@@ -8,7 +8,6 @@
   <true/>
   <key>com.apple.security.temporary-exception.mach-register.global-name</key>
   <array>
-    <string>BestInputIME_Connection</string>
     <string>com.bestinput.inputmethod.bestinput_Connection</string>
   </array>
 </dict>

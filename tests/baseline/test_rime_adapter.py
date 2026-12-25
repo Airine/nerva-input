@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from best_input_method.baseline.factory import create_baseline_runtime
+from best_input_method.baseline import MockBaselineAdapter
 from best_input_method.baseline.rime import RimeBaselineAdapter, RimeUnavailable
 
 
@@ -30,11 +31,18 @@ def test_rime_adapter_reports_unavailable_for_missing_bridge():
         adapter.decode_pinyin("wozaixie")
 
 
-def test_baseline_factory_falls_back_to_mock_when_rime_not_configured(monkeypatch):
-    monkeypatch.setenv("BEST_INPUT_METHOD_BASELINE", "rime")
+def test_baseline_factory_defaults_to_rime_and_fails_fast_when_unavailable(monkeypatch):
+    monkeypatch.delenv("BEST_INPUT_METHOD_BASELINE", raising=False)
     monkeypatch.delenv("BEST_INPUT_METHOD_RIME_COMMAND", raising=False)
+
+    with pytest.raises(RimeUnavailable, match="Rime baseline unavailable"):
+        create_baseline_runtime()
+
+
+def test_baseline_factory_uses_mock_only_when_explicitly_requested(monkeypatch):
+    monkeypatch.setenv("BEST_INPUT_METHOD_BASELINE", "mock")
 
     runtime = create_baseline_runtime()
 
     assert runtime.name == "mock"
-    assert "Rime" in runtime.status
+    assert isinstance(runtime.adapter, MockBaselineAdapter)

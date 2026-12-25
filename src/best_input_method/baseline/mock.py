@@ -7,6 +7,11 @@ from best_input_method.core.models import Candidate, Span, SpanKind
 class MockBaselineAdapter(BaselineAdapter):
     _dictionary = {
         "wo": ["我"],
+        "ni": ["你"],
+        "hao": ["好"],
+        "a": ["啊"],
+        "bu": ["不"],
+        "xiang": ["想", "像", "向"],
         "zai": ["在"],
         "xie": ["写", "些", "谢"],
         "kan": ["看"],
@@ -14,6 +19,9 @@ class MockBaselineAdapter(BaselineAdapter):
         "na": ["那"],
         "ge": ["个"],
         "pr": ["PR"],
+        "nihao": ["你好"],
+        "nihaoa": ["你好啊"],
+        "buxiang": ["不想", "不像", "不向"],
         "wozaixie": ["我在写"],
         "wozaikan": ["我在看"],
         "wozaile": ["我在了"],

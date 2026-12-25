@@ -41,6 +41,10 @@ class CompositionEngine:
             return self.baseline.decode_pinyin(compact_raw).candidates or [
                 self._fallback_candidate(raw)
             ]
+        if not english_matches:
+            compact_candidates = self.baseline.decode_pinyin(compact_raw).candidates
+            if compact_candidates and compact_candidates[0].text != compact_raw:
+                return compact_candidates
 
         parts: list[str] = []
         spans: list[Span] = []

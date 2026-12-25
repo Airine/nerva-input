@@ -71,7 +71,7 @@
     </array>
   </dict>
   <key>InputMethodConnectionName</key>
-  <string>BestInputIME_Connection</string>
+  <string>com.bestinput.inputmethod.bestinput_Connection</string>
   <key>InputMethodServerControllerClass</key>
   <string>BestInputController</string>
   <key>InputMethodServerDelegateClass</key>

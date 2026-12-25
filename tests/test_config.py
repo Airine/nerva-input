@@ -14,6 +14,7 @@ def test_load_app_environment_reads_bim_env_and_config(tmp_path: Path, monkeypat
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
     monkeypatch.delenv("BEST_INPUT_METHOD_TMUX_ENTER", raising=False)
+    monkeypatch.delenv("BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR", raising=False)
 
     home = tmp_path / ".bim"
     home.mkdir()
@@ -25,6 +26,9 @@ def test_load_app_environment_reads_bim_env_and_config(tmp_path: Path, monkeypat
 
         [tmux]
         enter = true
+
+        [baseline]
+        rime_shared_data_dir = "/tmp/rime-data"
         """,
         encoding="utf-8",
     )
@@ -36,6 +40,7 @@ def test_load_app_environment_reads_bim_env_and_config(tmp_path: Path, monkeypat
     assert os.environ["DEEPSEEK_API_KEY"] == "test-key"
     assert os.environ["DEEPSEEK_MODEL"] == "deepseek-v4-flash"
     assert os.environ["BEST_INPUT_METHOD_TMUX_ENTER"] == "1"
+    assert os.environ["BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR"] == "/tmp/rime-data"
 
 
 def test_load_app_environment_does_not_override_real_environment(
@@ -61,6 +66,9 @@ def test_init_app_home_creates_config_and_private_env(tmp_path: Path, monkeypatc
 
     assert config.exists()
     assert env.exists()
-    assert "[deepseek]" in config.read_text(encoding="utf-8")
+    config_text = config.read_text(encoding="utf-8")
+    assert "[deepseek]" in config_text
+    assert '[baseline]\ntype = "rime"' in config_text
+    assert '\ntype = "mock"' not in config_text
     assert "DEEPSEEK_API_KEY" in env.read_text(encoding="utf-8")
     assert env.stat().st_mode & 0o777 == 0o600

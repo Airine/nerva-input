@@ -11,7 +11,18 @@ let package = Package(
         .executableTarget(
             name: "BestInputIME",
             path: "Sources/BestInputIME",
-            exclude: ["Info.plist", "BestInput.tiff", "en.lproj"]
+            exclude: [
+                "BestInput.tiff",
+                "BestInputIMEExtension.entitlements",
+                "ContainerInfo.plist",
+                "Info.plist",
+                "en.lproj"
+            ]
+        ),
+        .testTarget(
+            name: "BestInputIMETests",
+            dependencies: ["BestInputIME"],
+            path: "Tests/BestInputIMETests"
         )
     ]
 )
