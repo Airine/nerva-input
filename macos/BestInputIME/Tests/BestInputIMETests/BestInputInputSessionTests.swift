@@ -130,3 +130,75 @@ final class BestInputInputSessionTests: XCTestCase {
         XCTAssertFalse(snapshot.requiresInputFocus)
     }
 }
+
+
+extension BestInputInputSessionTests {
+    func testStandalonePunctuationCommitsOneEditAndNeverReentersDecode() {
+        for mark in [",", ".", "?", "!", ";", ":", "，", "。", "？", "！", "；", "：", "、", "…"] {
+            var decoded: [String] = []
+            var session = BestInputInputSession { raw in
+                decoded.append(raw)
+                return [EngineCandidate(text: "你好", source: "local", score: 10)]
+            }
+            XCTAssertTrue(BestInputKeyGate.needsCurrentCandidates(mark, keyCode: 43))
+            XCTAssertEqual(session.handleText(mark, keyCode: 43), .passThrough)
+            _ = session.handleText("nihao", keyCode: 0)
+            XCTAssertEqual(session.handleText(mark, keyCode: 43), .commit("你好" + mark))
+            XCTAssertEqual(decoded, ["nihao"])
+            XCTAssertTrue(session.composition.isEmpty)
+            XCTAssertEqual(session.handleText(nil, keyCode: BestInputKeyCode.return), .passThrough)
+        }
+    }
+
+    func testPunctuationRespectsTabSelectionAndLateDecodeCannotResurrectIt() {
+        let options = [
+            EngineCandidate(text: "你好", source: nil, score: 1),
+            EngineCandidate(text: "拟好", source: nil, score: 0)
+        ]
+        var session = BestInputInputSession { _ in [] }
+        _ = session.handleText("nihao", keyCode: 0)
+        _ = session.updateCandidates(options, for: "nihao")
+        _ = session.handleText(nil, keyCode: BestInputKeyCode.tab)
+        XCTAssertEqual(session.handleText(".", keyCode: 47), .commit("拟好."))
+        XCTAssertEqual(session.updateCandidates(options, for: "nihao"), .passThrough)
+        XCTAssertTrue(session.composition.isEmpty)
+    }
+
+    func testPinyinSeparatorAndMultiCharacterInputStayInComposition() {
+        var session = BestInputInputSession { _ in [] }
+        _ = session.handleText("xi", keyCode: 0)
+        _ = session.handleText("'", keyCode: 39)
+        _ = session.handleText("an", keyCode: 0)
+        XCTAssertEqual(session.composition.rawInput, "xi'an")
+        XCTAssertFalse(BestInputKeyGate.isCommitPunctuation("nihao,"))
+        XCTAssertFalse(BestInputKeyGate.needsCurrentCandidates("01", keyCode: 0))
+    }
+
+    func testUnavailableDigitConsumesKeyAndPreservesSelection() {
+        var session = BestInputInputSession { _ in
+            [EngineCandidate(text: "你好", source: nil, score: nil)]
+        }
+        _ = session.handleText("nihao", keyCode: 0)
+        let saved = session.composition
+        for digit in 2...9 {
+            XCTAssertEqual(session.handleText(String(digit), keyCode: 19),
+                           .updateMarkedText("你好", saved.flowBarSnapshot))
+            XCTAssertEqual(session.composition, saved)
+        }
+        XCTAssertEqual(session.handleText("1", keyCode: 18), .commit("你好"))
+    }
+
+    func testDigitDuringPendingDecodeKeepsMarkedTextUntilCandidatesArrive() {
+        var session = BestInputInputSession { _ in [] }
+        _ = session.handleText("nihao", keyCode: 0)
+        let saved = session.composition
+        for digit in 1...9 {
+            XCTAssertEqual(session.handleText(String(digit), keyCode: 18),
+                           .updateMarkedText("nihao", saved.flowBarSnapshot))
+            XCTAssertEqual(session.composition, saved)
+        }
+        _ = session.updateCandidates([EngineCandidate(text: "你好", source: nil, score: nil)], for: "nihao")
+        XCTAssertEqual(session.handleText("1", keyCode: 18), .commit("你好"))
+        XCTAssertTrue(session.composition.isEmpty)
+    }
+}

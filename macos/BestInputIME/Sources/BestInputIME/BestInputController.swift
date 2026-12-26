@@ -90,9 +90,7 @@ final class BestInputController: IMKInputController {
     private func handleInput(_ string: String?, keyCode: Int, client: IMKTextInput?) -> Bool {
         guard let client else { return false }
         let previous = inputSession.composition.rawInput
-        let selecting = keyCode == BestInputKeyCode.return || keyCode == BestInputKeyCode.tab
-            || (string.flatMap(Int.init).map { (1...9).contains($0) } ?? false)
-        if selecting, let pending {
+        if BestInputKeyGate.needsCurrentCandidates(string, keyCode: keyCode), let pending {
             let ready = pending.candidates(waitingUpTo: 0.12)
             if !ready.isEmpty {
                 self.pending = nil
