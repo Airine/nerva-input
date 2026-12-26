@@ -17,7 +17,7 @@ def test_eval_command_fails_fast_when_requested_rime_is_unavailable(
     )
     monkeypatch.setenv("BIM_HOME", str(tmp_path / ".bim"))
     monkeypatch.setenv("BEST_INPUT_METHOD_BASELINE", "rime")
-    monkeypatch.delenv("BEST_INPUT_METHOD_RIME_COMMAND", raising=False)
+    monkeypatch.setenv("BEST_INPUT_METHOD_RIME_COMMAND", str(tmp_path / "not-installed"))
 
     with pytest.raises(RimeUnavailable, match="Rime baseline unavailable"):
         run(["eval", str(fixture)])

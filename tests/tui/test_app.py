@@ -1,7 +1,15 @@
+import pytest
+
 from best_input_method.tui import BestInputApp
 from best_input_method.baseline import BaselineRuntime
 from best_input_method.baseline.base import BaselineAdapter, BaselineResult
 from best_input_method.tui.tmux import TmuxPane
+
+
+@pytest.fixture(autouse=True)
+def offline_tui(monkeypatch):
+    monkeypatch.setenv("BEST_INPUT_METHOD_BASELINE", "mock")
+    monkeypatch.setenv("BEST_INPUT_METHOD_TMUX_SEND", "0")
 
 
 class EmptyBaselineAdapter(BaselineAdapter):

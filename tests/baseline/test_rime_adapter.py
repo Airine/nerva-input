@@ -33,7 +33,7 @@ def test_rime_adapter_reports_unavailable_for_missing_bridge():
 
 def test_baseline_factory_defaults_to_rime_and_fails_fast_when_unavailable(monkeypatch):
     monkeypatch.delenv("BEST_INPUT_METHOD_BASELINE", raising=False)
-    monkeypatch.delenv("BEST_INPUT_METHOD_RIME_COMMAND", raising=False)
+    monkeypatch.setenv("BEST_INPUT_METHOD_RIME_COMMAND", "/no/such/rime-bridge")
 
     with pytest.raises(RimeUnavailable, match="Rime baseline unavailable"):
         create_baseline_runtime()
