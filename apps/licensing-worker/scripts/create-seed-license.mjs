@@ -1,32 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { readSecret, writeSecret } from "./private-files.mjs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const workerDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
-function loadDevVars() {
-  const devVarsPath = resolve(workerDir, ".dev.vars");
-  if (!existsSync(devVarsPath)) {
-    return;
-  }
-  for (const line of readFileSync(devVarsPath, "utf8").split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) {
-      continue;
-    }
-    const [rawKey, ...valueParts] = trimmed.split("=");
-    const key = rawKey.trim();
-    let value = valueParts.join("=").trim();
-    if (value.length >= 2 && value[0] === value[value.length - 1] && ["\"", "'"].includes(value[0])) {
-      value = value.slice(1, -1);
-    }
-    if (!process.env[key]) {
-      process.env[key] = value;
-    }
-  }
-}
 
 function parseArgs(argv) {
   const values = new Map();
@@ -34,12 +14,18 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const item = argv[index];
     if (!item.startsWith("--")) {
-      throw new Error(`Unexpected argument: ${item}`);
+      throw new Error("Unexpected argument.");
     }
-    const [rawName, inlineValue] = item.slice(2).split("=", 2);
+    const [rawName, ...parts] = item.slice(2).split("=");
+    const inlineValue = parts.length ? parts.join("=") : undefined;
+    if (flags.has(rawName) || values.has(rawName)) throw new Error("Duplicate option.");
     if (["dry-run", "local", "remote", "help"].includes(rawName)) {
+      if (inlineValue !== undefined) throw new Error("Flags do not take values.");
       flags.add(rawName);
       continue;
+    }
+    if (!["plan", "expires-at", "max-machines", "note", "customer-id", "license-key-file", "output", "database"].includes(rawName)) {
+      throw new Error("Unknown option. See --help. Pass fixed keys via --license-key-file.");
     }
     const value = inlineValue ?? argv[index + 1];
     if (!value || value.startsWith("--")) {
@@ -63,14 +49,15 @@ Options:
   --max-machines NUMBER           Machine activation limit. Default: 1
   --note TEXT                     Admin note. Default: seed license
   --customer-id ID                Optional customer id
-  --license-key NERVA-...         Optional fixed key for recovery/testing
+  --license-key-file PATH         Optional fixed key in a private file outside the checkout
+  --output PATH                   New private file for the generated key, outside the checkout
   --database NAME                 D1 database name. Default: nerva-input-licensing
   --local                         Write to local D1 instead of remote
-  --remote                        Write to remote D1. Default
-  --dry-run                       Print SQL and generated license without writing
+  --remote                        Explicitly write to remote D1
+  --dry-run                       Validate options without creating keys or writing to D1 (default)
 
-Requires LICENSE_KEY_PEPPER in the environment or apps/licensing-worker/.dev.vars.
-The raw key is not stored; D1 receives only license_key_hash.`;
+Writes require LICENSE_KEY_PEPPER in the environment.
+The raw key is not stored in D1. D1 receives only license_key_hash.`;
 }
 
 function defaultExpiry() {
@@ -104,8 +91,8 @@ function sqlString(value) {
 
 function sqlInteger(value) {
   const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 1) {
-    throw new Error(`Invalid positive integer: ${value}`);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error("Expected a positive integer.");
   }
   return String(Math.floor(parsed));
 }
@@ -133,10 +120,12 @@ function buildInsertSql(input) {
 }
 
 function runWrangler(sql, options) {
-  const tempFile = resolve(workerDir, `.seed-license-${Date.now()}.sql`);
-  writeFileSync(tempFile, `${sql}\n`, { encoding: "utf8", mode: 0o600 });
+  const directory = mkdtempSync(resolve(tmpdir(), "nerva-seed-"));
+  const tempFile = resolve(directory, "statement.sql");
   try {
-    const args = ["wrangler", "d1", "execute", options.database, "--file", tempFile];
+    writeFileSync(tempFile, `${sql}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+    const args = ["--no-install", "wrangler", "d1", "execute", options.database, "--file", tempFile];
+    if (process.env.NERVA_WRANGLER_CONFIG) args.push("--config", process.env.NERVA_WRANGLER_CONFIG);
     args.push(options.local ? "--local" : "--remote");
     const result = spawnSync("npx", args, {
       cwd: workerDir,
@@ -145,28 +134,17 @@ function runWrangler(sql, options) {
       stdio: "pipe"
     });
     if (result.status !== 0) {
-      process.stderr.write(result.stderr);
-      process.stderr.write(result.stdout);
-      process.exit(result.status ?? 1);
+      throw new Error("D1 write was not confirmed. Check the database before retrying.");
     }
-    process.stdout.write(result.stdout);
   } finally {
-    rmSync(tempFile, { force: true });
+    rmSync(directory, { recursive: true, force: true });
   }
 }
-
-loadDevVars();
 
 const { values, flags } = parseArgs(process.argv.slice(2));
 if (flags.has("help")) {
   console.log(usage());
   process.exit(0);
-}
-
-const pepper = process.env.LICENSE_KEY_PEPPER?.trim();
-if (!pepper) {
-  console.error("LICENSE_KEY_PEPPER is required. Put it in the environment or .dev.vars.");
-  process.exit(1);
 }
 
 const plan = values.get("plan") ?? "license";
@@ -175,7 +153,21 @@ if (!["license", "subscription"].includes(plan)) {
   process.exit(1);
 }
 
-const licenseKey = values.get("license-key") ?? randomLicenseKey();
+if (values.has("license-key-file") && values.has("output")) throw new Error("Choose --license-key-file or --output.");
+if (flags.has("local") && flags.has("remote")) throw new Error("Choose one D1 target.");
+sqlInteger(values.get("max-machines") ?? "1");
+const expiry = values.get("expires-at") ?? defaultExpiry();
+if (!Number.isFinite(Date.parse(expiry))) throw new Error("Invalid expiry.");
+if (flags.has("dry-run") || (!flags.has("remote") && !flags.has("local"))) {
+  console.log("Seed options validated. No key or database operation was performed.");
+  process.exit(0);
+}
+const pepper = process.env.LICENSE_KEY_PEPPER?.trim();
+if (!pepper) throw new Error("LICENSE_KEY_PEPPER is required for a write.");
+const source = values.get("license-key-file");
+if (!source && !values.has("output")) throw new Error("Pass --output for a generated key.");
+const licenseKey = source ? readSecret(source) : randomLicenseKey();
+if (!source) writeSecret(values.get("output"), licenseKey);
 const createdAt = new Date().toISOString();
 const license = {
   licenseId: randomUUID(),
@@ -183,24 +175,11 @@ const license = {
   licenseKeyHash: hmacHex(pepper, `license:${licenseKey.trim()}`),
   plan,
   maxMachines: values.get("max-machines") ?? "1",
-  expiresAt: values.get("expires-at") ?? defaultExpiry(),
+  expiresAt: new Date(expiry).toISOString(),
   createdAt,
   note: values.get("note") ?? "seed license"
 };
 const sql = buildInsertSql(license);
 const database = values.get("database") ?? "nerva-input-licensing";
-const dryRun = flags.has("dry-run");
-const local = flags.has("local") && !flags.has("remote");
-
-if (dryRun) {
-  console.log(sql);
-} else {
-  runWrangler(sql, { database, local });
-}
-
-console.log(dryRun ? "Seed license prepared. No database write was performed." : "Seed license created.");
-console.log(`License ID: ${license.licenseId}`);
-console.log(`License key: ${licenseKey}`);
-console.log(`Plan: ${plan}`);
-console.log(`Expires at: ${license.expiresAt}`);
-console.log("The raw key is not stored. Store it in your password manager now.");
+runWrangler(sql, { database, local: flags.has("local") });
+console.log("Seed license created. Keep the private key file in protected storage.");

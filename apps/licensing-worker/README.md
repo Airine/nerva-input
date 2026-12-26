@@ -2,20 +2,26 @@
 
 Cloudflare Worker backend for the Nerva Input DMG distribution path. It handles license activation, entitlement signing, manual WeChat payment fulfillment, future Stripe subscription checkout, the subscription-only DeepSeek proxy, usage/error metadata, and a protected admin console.
 
+## Local checks
+
+From the repository root, run `npm --prefix apps/licensing-worker ci`, `npm --prefix apps/licensing-worker run typecheck` and `npm --prefix apps/licensing-worker test`. The tests use fixtures. They require no live Cloudflare account. Desktop builds never run a deployment, seed a database, or contact the production licensing API.
+
 ## Deployment Runbook
+
+Only an authorized operator should run the following steps. Database creation, writes, secret updates, smoke activations and deployment have live side effects. Use a dedicated staging account first. The checked-in `wrangler.toml` is a template. Keep account identifiers, production origins, real configuration and all signing material out of Git. Use a separate local copy named `wrangler.toml.local`, set `NERVA_WRANGLER_CONFIG` to its absolute path for the operator scripts, and pass `--config "$NERVA_WRANGLER_CONFIG"` to Wrangler commands that target it. Never source a combined secret file into a desktop build.
 
 1. Generate the entitlement signing key pair.
 
 ```bash
-npm --prefix apps/licensing-worker run keys
+npm --prefix apps/licensing-worker run keys -- --output-dir "$HOME/.nerva-signing-new"
 ```
 
 This runs `scripts/generate-entitlement-keys.mjs`.
 
-The script prints two values:
+The script creates a new private directory outside the repository (0700). It writes two files (0600), refuses to overwrite files, and never prints their contents.
 
-- `ENTITLEMENT_PRIVATE_KEY`: Worker-only P-256 ECDSA private JWK. Store it with `wrangler secret put ENTITLEMENT_PRIVATE_KEY`.
-- `NERVA_ENTITLEMENT_PUBLIC_KEY`: desktop build env. This public JWK is embedded in the Electron app so it can verify offline entitlements.
+- `entitlement-private.jwk` contains `ENTITLEMENT_PRIVATE_KEY`, the Worker-only P-256 ECDSA private JWK. Store it with `wrangler secret put ENTITLEMENT_PRIVATE_KEY`.
+- `entitlement-public.jwk` provides the desktop build variable `NERVA_ENTITLEMENT_PUBLIC_KEY`. This public JWK is embedded in the Electron app so it can verify offline entitlements.
 
 Never put `ENTITLEMENT_PRIVATE_KEY` in the desktop build, GitHub release assets, or public landing page.
 
@@ -27,7 +33,7 @@ wrangler d1 create nerva-input-licensing
 wrangler d1 execute nerva-input-licensing --remote --file schema.sql
 ```
 
-Update `wrangler.toml` with the D1 database id returned by Cloudflare.
+Update the ignored `wrangler.toml.local` with the D1 database id returned by Cloudflare.
 
 Create the payment screenshot R2 bucket.
 
@@ -39,7 +45,7 @@ wrangler r2 bucket create nerva-input-payment-screenshots
 
 ```bash
 cd apps/licensing-worker
-cp .dev.vars.example .dev.vars # local only; never commit real values
+(umask 077 && cp -n .dev.vars.example .dev.vars) # local only
 wrangler secret put STRIPE_SECRET_KEY
 wrangler secret put STRIPE_WEBHOOK_SECRET
 wrangler secret put DEEPSEEK_API_KEY
@@ -51,16 +57,16 @@ wrangler secret put ADMIN_API_TOKEN
 
 `LICENSE_KEY_PEPPER` must be stable and private. Rotating it invalidates license-key and machine-id hashes unless you run a migration.
 
-4. Configure non-secret Worker vars in `wrangler.toml` or environment-specific config.
+4. Configure non-secret Worker vars in the local copy or environment-specific config.
 
 ```toml
 [vars]
 PAYMENT_PROVIDER = "wechat_manual"
 STRIPE_PRICE_ID = "price_..."
-PUBLIC_CHECKOUT_ORIGINS = "https://nerva.input,https://nerva-input.pages.dev"
-WECHAT_QR_IMAGE_URL = "https://nerva.input/wechat-pay-qr.png"
-RESEND_FROM_EMAIL = "Nerva Input <login@nerva.input>"
-PUBLIC_APP_URL = "https://nerva.input"
+PUBLIC_CHECKOUT_ORIGINS = "https://app.example.com,https://staging.example.com"
+WECHAT_QR_IMAGE_URL = "https://app.example.com/wechat-pay-qr.png"
+RESEND_FROM_EMAIL = "Nerva Input <login@example.com>"
+PUBLIC_APP_URL = "https://app.example.com"
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODEL = "deepseek-v4-flash"
 ADMIN_EMAIL_ALLOWLIST = "admin@example.com"
@@ -72,7 +78,7 @@ CF_ACCESS_AUD = "your-access-app-aud"
 
 For the current fastest production path, keep `PAYMENT_PROVIDER = "wechat_manual"`.
 
-- The public pricing page shows the WeChat QR code from `NEXT_PUBLIC_NERVA_WECHAT_QR_IMAGE_URL` or `WECHAT_QR_IMAGE_URL`.
+- Set `NEXT_PUBLIC_NERVA_WECHAT_QR_IMAGE_URL` explicitly when enabling the public payment QR image. An empty value keeps the QR unavailable. Configure the Worker’s `WECHAT_QR_IMAGE_URL` separately.
 - Buyers can submit a payment screenshot through the floating support widget on `/pricing`.
 - Screenshot files are stored in R2 under `payment-submissions/<id>/...`; D1 stores only the object key and submission metadata.
 - After payment is confirmed manually, open `/admin?token=<ADMIN_API_TOKEN>`.
@@ -132,9 +138,9 @@ The smoke script always checks `/health`. It can optionally create a Stripe Chec
 cd apps/licensing-worker
 NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live
 NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live -- --email "buyer@example.com"
-NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live -- --license-key "NERVA-..." --machine-id "nerva-smoke-fixed-machine"
-NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live -- --license-key "NERVA-..." --machine-id "nerva-smoke-fixed-machine" --portal --portal-return-url "https://nerva.input/settings"
-NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live -- --license-key "NERVA-..." --machine-id "nerva-smoke-fixed-machine" --rewrite
+NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live -- --license-key-file "$HOME/.nerva-test-license" --machine-id "nerva-smoke-fixed-machine"
+NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live -- --license-key-file "$HOME/.nerva-test-license" --machine-id "nerva-smoke-fixed-machine" --portal --portal-return-url "https://app.example.com/settings"
+NERVA_LICENSE_API_URL="https://license.example.com" npm run smoke:live -- --license-key-file "$HOME/.nerva-test-license" --machine-id "nerva-smoke-fixed-machine" --rewrite
 ```
 
 Activation may consume a machine slot for a single-machine license. Use a dedicated smoke license for production tests.
@@ -142,32 +148,18 @@ Billing Portal smoke requires a subscription license created from Stripe Checkou
 
 11. Create a seed license.
 
-After `LICENSE_KEY_PEPPER` is set locally to the same value as the Worker secret, you can create a 100-year one-machine seed license directly in D1:
+Validate the plan and machine limit before writing. No flags defaults to `--dry-run`. A dry run does not create credentials, print SQL or call Wrangler.
 
 ```bash
 cd apps/licensing-worker
-npm run seed:license -- --note "seed tester"
-```
-
-Use `--dry-run` first to inspect the SQL without writing:
-
-```bash
 npm run seed:license -- --dry-run --note "seed tester"
 ```
 
-The command prints the raw license key once. D1 stores only `license_key_hash`; the raw key is not stored and cannot be recovered later.
+Only an authorized operator with `LICENSE_KEY_PEPPER` securely injected in the isolated Worker environment may write. Choose `--local` for development or `--remote` for an approved production change. Use `--output "$HOME/.nerva-seed-new"` for a generated key, or `--license-key-file` for an existing private, owner-only file. A generated key is saved **before** the write attempt and never printed. D1 receives only `license_key_hash`. If a write is unconfirmed, check D1 before retrying. Keep the file private even if the command failed.
 
 12. Build desktop and public pages against the deployed Worker.
 
-```bash
-export NERVA_LICENSE_API_URL="https://license.example.com"
-export NEXT_PUBLIC_NERVA_LICENSE_API_URL="https://license.example.com"
-export NERVA_ENTITLEMENT_PUBLIC_KEY='{"kty":"EC","crv":"P-256","x":"...","y":"...","ext":true,"key_ops":["verify"]}'
-scripts/build-desktop-dmg.sh
-```
-
-`NERVA_LICENSE_API_URL` is used by Electron main for activation/check/checkout. `NEXT_PUBLIC_NERVA_LICENSE_API_URL` is used by the public pricing and checkout-success pages. `NEXT_PUBLIC_NERVA_WECHAT_QR_IMAGE_URL` controls the WeChat QR image on the pricing page during manual fulfillment mode.
-The DMG build refuses to run without those three values unless `NERVA_ALLOW_INCOMPLETE_COMMERCIAL_BUILD=1` is set for local-only UI/runtime experiments. The script writes `build/desktop/config/license.json` and packages it as `Contents/Resources/config/license.json`, so users who launch the installed app from Finder can still reach the deployed licensing Worker and verify signed entitlements offline. Never put `ENTITLEMENT_PRIVATE_KEY` in this config.
+See the [release guide](../../docs/release.md) for the five public inputs. `NERVA_LICENSE_API_URL` and `NEXT_PUBLIC_NERVA_LICENSE_API_URL` must match. The desktop config at `Contents/Resources/config/license.json` contains only the API URL and a verification-only `NERVA_ENTITLEMENT_PUBLIC_KEY`. The static pages use `NEXT_PUBLIC_NERVA_PAYMENT_PROVIDER` and `NEXT_PUBLIC_NERVA_WECHAT_QR_IMAGE_URL`. Never use a private JWK or put the production fields into tracked examples. An offline local build check uses `scripts/build-desktop-dmg.sh --dry-run`.
 
 ## Manual Acceptance
 
