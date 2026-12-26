@@ -63,6 +63,17 @@ scripts/build-desktop-dmg.sh --release
 
 ## 4. 交付前复验
 
+复审者可在仓库根目录运行独立检查。只需从可信渠道确认预期的开发团队 ID，无需签名钥匙串、Apple 公证配置或授权服务配置。参数可以省略，默认读取本分支的本地输出。
+
+```bash
+NERVA_SIGNING_TEAM="YOUR_TEAM_ID" python3.12 tools/packaging/verify_release.py \
+  ".release/desktop-0.1.1-rc.1"
+```
+
+工具先核验清单和签名发布者，再以只读方式挂载镜像。它检查每个 Mach-O 文件的安全时间戳、Hardened Runtime、arm64 架构和最低系统，并在临时主目录禁止外连、限制读取外部 Rime 依赖，运行已签名引擎的双语自检。它不会打开图形应用或安装文件。
+
+也可以单独复核镜像外层。
+
 ```bash
 cd .release/desktop-0.1.1-rc.1
 dmg="Nerva-Input-Desktop-0.1.1-rc.1-arm64.dmg"
@@ -72,6 +83,8 @@ codesign --verify --deep --strict "$dmg"
 xcrun stapler validate "$dmg"
 spctl -a -vvv -t open --context context:primary-signature "$dmg"
 ```
+
+交付时一并保留 [THIRD_PARTY_NOTICES.txt](../third_party/THIRD_PARTY_NOTICES.txt)，其中列出三份 Rime 数据的源仓库和修订、包内源码和署名位置，并附 LGPL v3 和 GPL v3 正文。镜像本身带有词库来源与各运行时的许可文件。SHA256SUMS.txt 仅用于核验最终 DMG。公开分发前，将对应分支源码及第三方说明一并提供给审阅者。
 
 同目录的 `verification.json` 保存 Apple 提交 ID 和状态、最终摘要、装订与只读验收记录。检查所有状态为 `Accepted`，挂载复核已完成，禁入标记计数为零，Gatekeeper 返回 `Notarized Developer ID`。装订会改变文件内容，请以最终目录的清单为准。`build/`、`.release/`、`dist/` 和所有本地凭据都不得进入 Git。
 
