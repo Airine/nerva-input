@@ -50,3 +50,16 @@ wrangler.*.local
 !apps/desktop/build/
 apps/desktop/build/*
 !apps/desktop/build/entitlements.mac.plist
+
+# Never stage named environment files or local signing / registry credentials.
+*.env
+*.env.*
+!*.env.example
+*.p8
+*.key
+*.keychain
+*.mobileconfig
+.npmrc
+.pypirc
+*.dmg.blockmap
+*.notary*.json

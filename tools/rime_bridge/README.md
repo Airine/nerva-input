@@ -1,78 +1,27 @@
-# Rime Bridge
+# 真实 Rime 桥接器
 
-`best-input-rime-bridge` is a tiny command-line adapter around `librime`.
-
-It accepts raw pinyin and prints JSON:
+安装 macOS 候选包的用户可以跳过本页。这里是源码构建、命令行评测和打包的准备步骤。需要 C++17 编译器、CMake 3.20+、Git、Python 3.12 与 librime。以下命令在仓库根目录运行。
 
 ```bash
-best-input-rime-bridge wozaixie
-```
-
-```json
-{"candidates":["我在写","我在些"]}
-```
-
-## Build
-
-```bash
-brew install librime
+brew install cmake librime
 tools/rime_bridge/build.sh
-```
-
-## Data
-
-The bridge needs Rime schema data. It looks for data in this order:
-
-- `BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR`
-- `RIME_SHARED_DATA_DIR`
-- `tools/rime_bridge/rime-data`
-- common Squirrel/Homebrew locations
-
-If data is not found, set:
-
-```bash
-export BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR="/path/to/rime-data"
-```
-
-For the prototype, fetch official Rime data with:
-
-```bash
-tools/rime_bridge/fetch_rime_data.sh
-```
-
-This downloads:
-
-- `rime-prelude`
-- `rime-essay`
-- `rime-luna-pinyin`
-
-The generated `tools/rime_bridge/rime-data` directory is ignored by git.
-
-The user data dir defaults to:
-
-```text
-~/Library/Application Support/best-input-method/rime
-```
-
-Override it with:
-
-```bash
-export BEST_INPUT_METHOD_RIME_USER_DATA_DIR="/path/to/user-data"
-```
-
-## App Wiring
-
-```bash
-export BEST_INPUT_METHOD_BASELINE="rime"
+PYTHON=python3.12 tools/rime_bridge/fetch_rime_data.sh
 export BEST_INPUT_METHOD_RIME_COMMAND="$PWD/tools/rime_bridge/build/best-input-rime-bridge"
-export BEST_INPUT_METHOD_RIME_SCHEMA="luna_pinyin_simp"
-python -m best_input_method
+export BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR="$PWD/tools/rime_bridge/rime-data"
+export BEST_INPUT_METHOD_RIME_USER_DATA_DIR="$(mktemp -d)"
+printf '%s\n' wozaixie | "$BEST_INPUT_METHOD_RIME_COMMAND" --stdin luna_pinyin_simp
 ```
 
-First-run deployment:
+返回一行 JSON，`candidates` 数组中应有「我在写」。第一次可能需要编译方案。`--stdin` 从标准输入读取一行，输入文本不会出现在进程参数里。若另有 librime 安装目录，可在构建前设置 `RIME_PREFIX`。
 
-```bash
-BEST_INPUT_METHOD_RIME_DEPLOY=1 \
-BEST_INPUT_METHOD_RIME_SCHEMA=luna_pinyin_simp \
-tools/rime_bridge/build/best-input-rime-bridge wozaixie
-```
+## 数据来源与可重复构建
+
+[prepare_data.py](prepare_data.py) 从 [rime-prelude](https://github.com/rime/rime-prelude)、[rime-essay](https://github.com/rime/rime-essay) 和 [rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin) 提取固定提交的方案、词库和许可，加入 [项目补充词条](nerva_pinyin.dict.yaml)，并单独生成配置补丁。首次获取需要网络。现有 `rime-data` 不会被覆盖。如需比较更新，用 `--output` 指向新的空闲路径，保留旧目录供核查。
+
+正式打包根据 [data-sha256.json](data-sha256.json) 核对来源文件，清单中的文件缺失或被改动会中止构建，清单外的文件不会进入包内。第三方数据声明保存在 `rime-data/licenses/<项目名>`。更换版本时请先核对许可、上游修订和文件清单，再用新的空白用户目录复跑中英混排评测。
+
+- `BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR` 放只读的方案和词典。不要把个人 `~/Library/Rime`、同步目录、`user.yaml` 或已有的用户数据库作为分发来源。
+- `BEST_INPUT_METHOD_RIME_USER_DATA_DIR` 放用户生成的数据。上方示例使用临时目录。日常使用可单独设置一个可写目录，默认位于 `~/Library/Application Support/best-input-method/rime`。
+- `BEST_INPUT_METHOD_RIME_SCHEMA` 默认使用 `luna_pinyin_simp`。命令行评测应设置 `BEST_INPUT_METHOD_BASELINE=rime`，参见 [CLI 文档](../../docs/cli.md)。
+
+若遇到「Rime baseline unavailable」，依次检查可执行文件、方案和写入权限。用上方的独立命令确认桥接器能返回候选，再执行 `bim eval fixtures/composition_cases.jsonl`。不要为了修复命令行环境去修改系统输入法或全局词库。

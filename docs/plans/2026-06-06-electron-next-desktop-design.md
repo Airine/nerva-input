@@ -6,7 +6,7 @@ Build the Best Input desktop product shell with Electron and Next.js so the Flow
 
 ## Source Prototype
 
-The design input is `/Users/aaron/Downloads/Best Input Method.zip`. It contains a static React prototype:
+The design input is `~/Downloads/Best Input Method.zip`. It contains a static React prototype:
 
 - `flow.jsx` and `flow.css` define the collapsed Flow indicator and expanded candidate panel.
 - `companion.jsx` and `companion.css` define onboarding and settings windows.
