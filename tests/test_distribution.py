@@ -114,3 +114,74 @@ def test_uncertain_submission_never_blindly_retries(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="unknown"):
         release.notarize(archive, [])
     assert release.notary.call_count == 1
+
+
+def test_reviewer_needs_an_expected_team_and_no_signing_identity(monkeypatch, tmp_path):
+    with pytest.raises(ValueError):
+        signing.Publisher("")
+    publisher = signing.Publisher("ABCDEF1234")
+    details = "Authority=Developer ID Application: Example\nTeamIdentifier=OTHER12345\nTimestamp=now\nflags=runtime"
+    commands = []
+
+    def system_tool(*args, **kwargs):
+        commands.append(args[0])
+        return details
+
+    monkeypatch.setattr(signing, "run", system_tool)
+    with pytest.raises(ValueError):
+        publisher.verify(tmp_path / "Example.app")
+    assert commands == ["codesign", "codesign"]
+
+
+def test_review_requires_exact_final_checksum_and_filename(tmp_path):
+    import verify_release
+
+    image = tmp_path / verify_release.IMAGE
+    image.write_bytes(b"example")
+    manifest = tmp_path / "SHA256SUMS.txt"
+    manifest.write_text(f"{distribution.digest(image)}  {image.name}\n")
+    assert verify_release.verify_manifest(tmp_path) == image
+    manifest.write_text(f"{distribution.digest(image)}  other.dmg\n")
+    with pytest.raises(ValueError):
+        verify_release.verify_manifest(tmp_path)
+    manifest.write_text(f"{distribution.digest(image)}  {image.name}\n")
+    image.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        verify_release.verify_manifest(tmp_path)
+
+
+def test_mounted_app_requires_a_real_bundle_and_expected_top_level_files(tmp_path):
+    app = tmp_path / "Example.app"
+    app.mkdir()
+    assert distribution.mounted_app(tmp_path, app.name, applications_link=False) == app
+    with pytest.raises(ValueError):
+        distribution.mounted_app(tmp_path, app.name, applications_link=True)
+    (tmp_path / "Applications").symlink_to("/Applications")
+    assert distribution.mounted_app(tmp_path, app.name, applications_link=True) == app
+    unexpected = tmp_path / "extra.txt"
+    unexpected.touch()
+    with pytest.raises(ValueError):
+        distribution.mounted_app(tmp_path, app.name, applications_link=True)
+    unexpected.unlink()
+    app.rmdir()
+    app.symlink_to(tmp_path)
+    with pytest.raises(ValueError):
+        distribution.mounted_app(tmp_path, app.name, applications_link=True)
+
+
+def test_binary_review_includes_non_executable_libraries_and_minimum_os(monkeypatch, tmp_path):
+    import verify_release
+
+    publisher = Mock()
+    binary = tmp_path / "embedded.so"
+    binary.write_bytes(bytes.fromhex("cffaedfe"))
+    (tmp_path / "Info.plist").write_bytes(b"example")
+    (tmp_path / "alias").symlink_to(binary)
+    monkeypatch.setattr(verify_release, "run", lambda *args: "minos 26.0\nversion 1266.8")
+    assert verify_release.check_binaries(tmp_path, publisher, "26.0") == 1
+    publisher.verify.assert_called_once_with(binary)
+    with pytest.raises(ValueError):
+        verify_release.check_binaries(tmp_path, publisher, "15.0")
+    monkeypatch.setattr(verify_release, "run", lambda *args: "minos 26.0.1")
+    with pytest.raises(ValueError):
+        verify_release.check_binaries(tmp_path, publisher, "26.0")

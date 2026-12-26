@@ -70,6 +70,20 @@ class Signing:
         self.verify(target)
 
     def verify(self, target: Path) -> None:
+        Publisher(self.team).verify(target)
+
+
+@dataclass(frozen=True, repr=False)
+class Publisher:
+    """A reviewer can verify trust with just the expected public team identifier."""
+
+    team: str
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Z0-9]{10}", self.team):
+            raise ValueError("Set NERVA_SIGNING_TEAM to the expected publisher team before verification.")
+
+    def verify(self, target: Path) -> None:
         run("codesign", "--verify", "--deep", "--strict", target)
         info = run("codesign", "--display", "--verbose=4", target)
         if (

@@ -12,7 +12,7 @@ import tempfile
 import time
 from uuid import UUID
 
-from signing import Signing, run
+from signing import Publisher, Signing, run
 
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = "0.1.1-rc.1"
@@ -22,7 +22,8 @@ BAD_NAMES = {
 }
 BAD_TOKENS = (
     b"LICENSE_KEY_PEPPER", b"ADMIN_API_TOKEN", b"NERVA_PROD_SMOKE_",
-    b"NERVA_ENTITLEMENT_PRIVATE_KEY", b"CLOUDFLARE_API_TOKEN",
+    b"ENTITLEMENT_PRIVATE_KEY", b"CLOUDFLARE_API_TOKEN", b"CLOUDFLARE_ACCOUNT_ID",
+    b"STRIPE_SECRET_KEY", b"STRIPE_WEBHOOK_SECRET", b"RESEND_API_KEY",
     b"wrangler.toml.local", b"nerva-input-licensing.env",
 )
 BAD_VALUES = re.compile(
@@ -43,7 +44,8 @@ def inspect_payload(root: Path) -> int:
     for item in root.rglob("*"):
         name = item.name.lower()
         if name in BAD_NAMES or name.startswith((".env", ".dev.vars.", ".wrangler")) or name.endswith(
-            (".p12", ".pfx", ".jwk", ".keychain-db", ".local", ".userdb", ".provisionprofile")
+            (".p12", ".pfx", ".jwk", ".keychain-db", ".local", ".userdb", ".provisionprofile",
+             ".p8", ".key", ".keychain", ".mobileconfig", ".env")
         ):
             raise ValueError("Release contains a local configuration or personal data file.")
         if item.is_symlink():
@@ -85,7 +87,22 @@ def mount_read_only(image: Path):
                     time.sleep(1)
 
 
-def verify_ticket(path: Path, signer: Signing) -> None:
+def mounted_app(mount: Path, name: str, *, applications_link: bool) -> Path:
+    allowed = {name, ".fseventsd", ".Trashes", ".DS_Store", ".Spotlight-V100", ".metadata_never_index"}
+    if applications_link:
+        link = mount / "Applications"
+        if not link.is_symlink() or os.readlink(link) != "/Applications":
+            raise ValueError("Missing Applications link.")
+        allowed.add("Applications")
+    if {p.name for p in mount.iterdir()} - allowed:
+        raise ValueError("Unexpected additional files in the disk image.")
+    app = mount / name
+    if app.is_symlink() or not app.is_dir():
+        raise ValueError("Expected a real application directory in the disk image.")
+    return app
+
+
+def verify_ticket(path: Path, signer: Signing | Publisher) -> None:
     signer.verify(path)
     run("xcrun", "stapler", "validate", path)
     kind = ["-t", "open", "--context", "context:primary-signature"] if path.suffix == ".dmg" else ["-t", "exec"]
@@ -188,15 +205,7 @@ class Distribution:
         self.notarize(image, [image])
         run("hdiutil", "verify", image, timeout=600)
         with mount_read_only(image) as mount:
-            allowed = {app.name, ".fseventsd", ".Trashes", ".DS_Store", ".Spotlight-V100", ".metadata_never_index"}
-            if applications_link:
-                link = mount / "Applications"
-                if not link.is_symlink() or os.readlink(link) != "/Applications":
-                    raise ValueError("Missing Applications link.")
-                allowed.add("Applications")
-            if {p.name for p in mount.iterdir()} - allowed:
-                raise ValueError("Unexpected additional files in the disk image.")
-            mounted = mount / app.name
+            mounted = mounted_app(mount, app.name, applications_link=applications_link)
             verify_ticket(mounted, self.signer)
             self.results["scannedFiles"] = inspect_payload(mounted)
             check(mounted)
@@ -213,6 +222,8 @@ class Distribution:
             if digest(stage / image.name) != self.results["sha256"]:
                 raise ValueError("Disk image copy failed verification.")
             (stage / "SHA256SUMS.txt").write_text(f"{self.results['sha256']}  {image.name}\n")
+            notices = ROOT / "third_party/THIRD_PARTY_NOTICES.txt"
+            shutil.copyfile(notices, stage / notices.name)
             shutil.copyfile(self.receipt, stage / self.receipt.name)
             stage.rename(self.output)
         print(f"Local release verified in {self.output}.", flush=True)

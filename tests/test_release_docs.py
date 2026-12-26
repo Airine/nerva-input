@@ -69,3 +69,22 @@ def test_ignored_release_inputs_and_outputs():
         policy = "apps/desktop/build/entitlements.mac.plist"
         assert subprocess.run(["git", "check-ignore", "--no-index", policy], cwd=ROOT).returncode == 1
         assert (ROOT / policy).is_file()
+
+
+def test_third_party_notices_track_all_pinned_rime_sources():
+    from hashlib import sha256
+
+    notice = (ROOT / "third_party/THIRD_PARTY_NOTICES.txt").read_bytes()
+    bridge = ROOT / "tools/rime_bridge"
+    sources = re.findall(rb'"(rime-[a-z-]+)": "([0-9a-f]{40})"', (bridge / "prepare_data.py").read_bytes())
+    assert len(sources) == 3
+    for project, revision in sources:
+        assert b"https://github.com/rime/" + project + b"\n  " + revision in notice
+    text = notice.split(b"GNU GPL v3 from https://www.gnu.org/licenses/gpl-3.0.txt.\n\n", 1)[1]
+    lgpl, gpl = text.split(b"\n\n                    GNU GENERAL PUBLIC LICENSE\n", 1)
+    manifest = json.loads((bridge / "data-sha256.json").read_bytes())
+    for project, _ in sources:
+        assert sha256(lgpl).hexdigest() == manifest[f"licenses/{project.decode()}/LICENSE"]
+    assert sha256(b"                    GNU GENERAL PUBLIC LICENSE\n" + gpl).hexdigest() == (
+        "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    )

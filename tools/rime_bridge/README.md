@@ -18,7 +18,7 @@ printf '%s\n' wozaixie | "$BEST_INPUT_METHOD_RIME_COMMAND" --stdin luna_pinyin_s
 
 [prepare_data.py](prepare_data.py) 从 [rime-prelude](https://github.com/rime/rime-prelude)、[rime-essay](https://github.com/rime/rime-essay) 和 [rime-luna-pinyin](https://github.com/rime/rime-luna-pinyin) 提取固定提交的方案、词库和许可，加入 [项目补充词条](nerva_pinyin.dict.yaml)，并单独生成配置补丁。首次获取需要网络。现有 `rime-data` 不会被覆盖。如需比较更新，用 `--output` 指向新的空闲路径，保留旧目录供核查。
 
-正式打包根据 [data-sha256.json](data-sha256.json) 核对来源文件，清单中的文件缺失或被改动会中止构建，清单外的文件不会进入包内。第三方数据声明保存在 `rime-data/licenses/<项目名>`。更换版本时请先核对许可、上游修订和文件清单，再用新的空白用户目录复跑中英混排评测。
+正式打包根据 [data-sha256.json](data-sha256.json) 核对来源文件，清单中的文件缺失或被改动会中止构建，清单外的文件不会进入包内。[分发附带的第三方说明](../../third_party/THIRD_PARTY_NOTICES.txt) 包含 LGPL v3 和 GPL v3 正文。各上游项目的原始声明保存在 `rime-data/licenses/<项目名>`。更换版本时请先核对许可、上游修订和文件清单，再用新的空白用户目录复跑中英混排评测。
 
 - `BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR` 放只读的方案和词典。不要把个人 `~/Library/Rime`、同步目录、`user.yaml` 或已有的用户数据库作为分发来源。
 - `BEST_INPUT_METHOD_RIME_USER_DATA_DIR` 放用户生成的数据。上方示例使用临时目录。日常使用可单独设置一个可写目录，默认位于 `~/Library/Application Support/best-input-method/rime`。
