@@ -22,12 +22,18 @@ PYTHON=python3.12 tools/rime_bridge/fetch_rime_data.sh
 
 ## 2. 无头验证
 
+Apple Silicon 在运行前会验证动态库的代码页。改写依赖路径后，干跑只为临时目录内的桥接器动态库重建本机代码封印，结束后随目录清除。正式构建始终使用 Developer ID 逐层签名，不允许回退。
+
 ```bash
 scripts/smoke-macos-product.sh
 python -m build --wheel --outdir dist
 ```
 
 冒烟脚本包括 Python 测试、IME、Flow Bar、XPC 和安装计划的 Swift 测试、真实 Rime 评测及三个应用的 Release 编译与目录检查，最后调用 `scripts/build-native-dmg.sh --dry-run`。若只需检查打包可直接单独运行该命令。干跑会创建临时目录并在结束时回收，不生成可分发镜像，不使用发布身份，不提交公证，不切换输入源或打开应用窗口。部署或安装必须另行安排。
+
+干跑和正式构建都会在空白目录预编译 Rime 方案，检查 `rime-data/build/luna_pinyin_simp.schema.yaml`，再以临时 HOME 和系统 PATH 运行冻结后的 `best-input-engine --self-test`。桥接器及其动态库会移除构建机的运行时搜索路径。只有通过这些检查后才继续打包。
+
+IME 与 Swift 伴随程序会双向核验 XPC 对端的应用标识和签名团队。无证书构建不会降级或跳过身份校验。要在本机联调真实输入源，请用同一团队、带 10 位 Team ID 的 Apple 开发或分发证书签署双方。干跑只验证包结构、冻结引擎和预编译词库，不验证真机的 XPC 连接。分发仍需 Developer ID Application 签名及 Apple 公证。
 
 ## 3. 正式构建
 

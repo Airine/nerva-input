@@ -77,7 +77,7 @@
   <key>InputMethodServerDelegateClass</key>
   <string>BestInputController</string>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>26.0</string>
   <key>LSBackgroundOnly</key>
   <false/>
   <key>LSUIElement</key>

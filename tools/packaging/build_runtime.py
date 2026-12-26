@@ -5,6 +5,7 @@ from hashlib import sha256
 from importlib import metadata
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -39,6 +40,11 @@ def dependencies(path: Path) -> list[str]:
     ]
 
 
+def rpaths(path: Path) -> list[str]:
+    commands = run("otool", "-l", path)
+    return re.findall(r"^\s*cmd LC_RPATH\n\s*cmdsize \d+\n\s*path (.+?) \(offset \d+\)", commands, re.M)
+
+
 def bundle_bridge(bin_dir: Path, data_dir: Path, notices: Path, signer: Signing | None) -> None:
     run(BRIDGE_DIR / "build.sh")
     pending = [BRIDGE_DIR / "build/best-input-rime-bridge"]
@@ -55,6 +61,10 @@ def bundle_bridge(bin_dir: Path, data_dir: Path, notices: Path, signer: Signing 
         shutil.copyfile(source, dest)
         dest.chmod(0o755)
         edits = []
+        # All non-system references below are rewritten relative to the loader.
+        # Drop stale LC_RPATHs, including Homebrew and build-directory paths.
+        for path in dict.fromkeys(rpaths(source)):
+            edits += ["-delete_rpath", path]
         if source.suffix == ".dylib":
             edits += ["-id", f"@loader_path/{source.name}"]
             package = source.resolve().parent.parent
@@ -78,6 +88,8 @@ def bundle_bridge(bin_dir: Path, data_dir: Path, notices: Path, signer: Signing 
         if edits:
             run("install_name_tool", *edits, dest)
     for name in originals:
+        if rpaths(bin_dir / name):
+            raise RuntimeError(f"Unexpected runtime search path in {name}")
         for dep in dependencies(bin_dir / name):
             if dep.startswith(("/System/Library/", "/usr/lib/")):
                 continue
@@ -85,6 +97,11 @@ def bundle_bridge(bin_dir: Path, data_dir: Path, notices: Path, signer: Signing 
                 raise RuntimeError(f"Non-portable dependency in {name}")
         if signer:
             signer.sign(bin_dir / name)
+        elif name.endswith(".dylib"):
+            # install_name_tool invalidates Homebrew's arm64 code pages. The
+            # kernel requires a local seal to load these temporary CLI libraries.
+            # Never use this path for the app, DMG, or a release build.
+            run("codesign", "--force", "--sign", "-", "--timestamp=none", bin_dir / name)
     if not opencc:
         raise RuntimeError("The simplified Chinese schema requires OpenCC.")
     target = data_dir / "opencc"
@@ -94,7 +111,7 @@ def bundle_bridge(bin_dir: Path, data_dir: Path, notices: Path, signer: Signing 
     for name in ("t2s.json", "TSCharacters.ocd2", "TSPhrases.ocd2"):
         if not (target / name).exists():
             raise RuntimeError("OpenCC dictionary missing.")
-    print(f"Rime bridge and {len(originals) - 1} relocatable libraries staged.", flush=True)
+    print(f"Rime bridge and {len(originals) - 1} relocatable libraries staged (no LC_RPATH).", flush=True)
 
 
 def stage_notices(notices: Path) -> None:
@@ -150,6 +167,43 @@ def precompile_schema(bin_dir: Path, data_dir: Path) -> None:
             shutil.copyfile(source, data_dir / "build" / name)
 
 
+def sign_frozen_engine(bin_dir: Path, signer: Signing) -> None:
+    # Only sign after relocation. All Developer ID signatures use the same
+    # explicit keychain, secure timestamp and hardened runtime policy.
+    python = bin_dir / "python"
+    for file in sorted(python.rglob("*"), key=lambda p: (-len(p.parts), str(p))):
+        if file.is_symlink():
+            continue
+        if file.is_file() and (file.suffix in {".so", ".dylib"} or file.name == "Python"):
+            signer.sign(file)
+        elif file.is_dir() and file.suffix == ".framework":
+            signer.sign(file)
+    signer.sign(bin_dir / "best-input-engine")
+
+
+def check_runtime(resources: Path) -> None:
+    for relative in ("bin/best-input-engine", "bin/best-input-rime-bridge",
+                     "rime-data/build/luna_pinyin_simp.schema.yaml", "licenses/THIRD_PARTY_NOTICES.txt"):
+        path = resources / relative
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Missing required runtime file {relative}")
+    if (resources / "licenses/THIRD_PARTY_NOTICES.txt").read_bytes() != (
+        ROOT / "third_party/THIRD_PARTY_NOTICES.txt"
+    ).read_bytes():
+        raise ValueError("Packaged third-party notices differ from the reviewed notices.")
+    if rpaths(resources / "bin/best-input-rime-bridge"):
+        raise ValueError("A relocated Rime bridge must not retain build-time search paths.")
+
+
+def check_frozen_engine(bin_dir: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="nerva-home-") as home:
+        env = {"PATH": "/usr/bin:/bin", "HOME": home, "TMPDIR": home, "BIM_HOME": home + "/.bim"}
+        result = run(bin_dir / "best-input-engine", "--self-test", env=env, timeout=90)
+        if json.loads(result) != {"baseline": "rime", "passed": True}:
+            raise RuntimeError("The frozen engine did not decode the bilingual sample.")
+        print("Frozen best-input-engine --self-test passed using real Rime and an empty home.", flush=True)
+
+
 def build(output: Path, signer: Signing | None) -> None:
     if sys.version_info[:2] != (3, 12) or sys.prefix == sys.base_prefix:
         raise ValueError("Use an isolated Python 3.12 environment with tools/packaging/requirements.txt.")
@@ -160,6 +214,8 @@ def build(output: Path, signer: Signing | None) -> None:
     stage_data(data_dir)
     notices.mkdir()
     stage_notices(notices)
+    (output / "licenses").mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "third_party/THIRD_PARTY_NOTICES.txt", output / "licenses/THIRD_PARTY_NOTICES.txt")
     bundle_bridge(bin_dir, data_dir, notices, signer)
     with tempfile.TemporaryDirectory(prefix="nerva-freeze-") as work:
         args = [
@@ -170,8 +226,6 @@ def build(output: Path, signer: Signing | None) -> None:
         ]
         for module in EXCLUDES:
             args.extend(["--exclude-module", module])
-        if signer:
-            args.extend(["--codesign-identity", signer.fingerprint])
         # Avoid unpacking and rescanning Python on every launch. The complete portable
         # tree is signed before the enclosing app and remains read-only at runtime.
         run(*args, ROOT / "tools/packaging/engine_main.py", timeout=1800)
@@ -179,20 +233,13 @@ def build(output: Path, signer: Signing | None) -> None:
         for name in ("best-input-engine", "python"):
             shutil.move(frozen / name, bin_dir / name)
     if signer:
-        # PyInstaller signs individual files but the relocated framework also needs
-        # a resource seal covering its final Info.plist and Versions layout.
-        signer.sign(bin_dir / "python/Python.framework")
-        signer.verify(bin_dir / "best-input-engine")
-        for item in (bin_dir / "python").rglob("*"):
-            if not item.is_symlink() and (item.suffix in {".so", ".dylib"} or item.name == "Python"):
-                signer.verify(item)
-        precompile_schema(bin_dir, data_dir)
-        with tempfile.TemporaryDirectory(prefix="nerva-home-") as home:
-            env = {"PATH": "/usr/bin:/bin", "HOME": home, "BIM_HOME": home + "/.bim"}
-            result = run(bin_dir / "best-input-engine", "--self-test", env=env, timeout=90)
-            if json.loads(result) != {"baseline": "rime", "passed": True}:
-                raise RuntimeError("Signed engine did not decode the bilingual sample.")
-            print("Signed engine self-test passed with an empty home and system-only PATH.", flush=True)
+        sign_frozen_engine(bin_dir, signer)
+    # Both dry runs and releases must be able to bootstrap the exact runtime
+    # that ships, with neither source-tree imports nor a pre-existing user DB.
+    precompile_schema(bin_dir, data_dir)
+    print("Precompiled rime-data/build/luna_pinyin_simp.schema.yaml in a clean directory.", flush=True)
+    check_runtime(output)
+    check_frozen_engine(bin_dir)
 
 
 if __name__ == "__main__":
@@ -200,4 +247,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--dry-run", action="store_true", help="Validate staging without producing a release")
     options = parser.parse_args()
-    build(options.output.resolve(), None if options.dry_run else Signing.from_environment())
+    if options.dry_run:
+        with tempfile.TemporaryDirectory(prefix="nerva-runtime-") as work:
+            build(Path(work), None)
+    else:
+        build(options.output.resolve(), Signing.from_environment())

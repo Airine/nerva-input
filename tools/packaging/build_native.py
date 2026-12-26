@@ -8,7 +8,7 @@ import shutil
 import sys
 import tempfile
 
-from build_runtime import build as build_runtime
+from build_runtime import build as build_runtime, check_runtime
 from distribution import Distribution, ROOT, VERSION, inspect_payload, verify_ticket
 from signing import Signing, run
 
@@ -32,6 +32,9 @@ def prepare_app(app: Path, product: str, identifier: str, title: str) -> Path:
     (contents / "MacOS").mkdir(parents=True)
     resources = contents / "Resources"
     resources.mkdir()
+    if product != "BestInputCompanion":
+        (resources / "licenses").mkdir()
+        shutil.copyfile(ROOT / "third_party/THIRD_PARTY_NOTICES.txt", resources / "licenses/THIRD_PARTY_NOTICES.txt")
     shutil.copy2(compile_product(product), contents / "MacOS" / product)
     metadata = {
         "CFBundleDevelopmentRegion": "en", "CFBundleExecutable": product,
@@ -54,7 +57,8 @@ def prepare_app(app: Path, product: str, identifier: str, title: str) -> Path:
         )
     for key, expected in {
         "CFBundleIdentifier": identifier, "CFBundleExecutable": product,
-        "CFBundleShortVersionString": VERSION.split("-")[0],
+        "CFBundleShortVersionString": VERSION.split("-")[0], "CFBundleVersion": "2",
+        "LSMinimumSystemVersion": "26.0",
     }.items():
         if metadata.get(key) != expected:
             raise ValueError(f"Wrong {key} in {product}")
@@ -63,7 +67,21 @@ def prepare_app(app: Path, product: str, identifier: str, title: str) -> Path:
     return resources
 
 
+def check_package(installer: Path) -> None:
+    helpers = installer / "Contents/Helpers"
+    companion = helpers / "BestInputCompanion.app"
+    check_runtime(companion / "Contents/Resources")
+    for bundle in (installer, helpers / "BestInputIME.app", companion):
+        info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        if (info.get("LSMinimumSystemVersion") != "26.0" or info.get("CFBundleVersion") != "2"
+                or info.get("CFBundleShortVersionString") != VERSION.split("-")[0]):
+            raise ValueError(f"Unexpected deployment target or version in {bundle.name}")
+        if not (bundle / "Contents/Resources/licenses/THIRD_PARTY_NOTICES.txt").is_file():
+            raise ValueError(f"Missing third-party notices in {bundle.name}")
+
+
 def check_installer(installer: Path, signer: Signing, *, tickets: bool = True) -> None:
+    check_package(installer)
     signer.verify(installer)
     for product in ["BestInputIME", "BestInputCompanion"]:
         component = installer / f"Contents/Helpers/{product}.app"
@@ -90,7 +108,10 @@ def build(work: Path, signer: Signing | None):
         if signer:
             signer.sign(ime, entitlements=ENTITLEMENTS)
             signer.sign(companion)
-            run(companion / "Contents/MacOS/BestInputCompanion", "--check-engine", timeout=180)
+        result = run(companion / "Contents/MacOS/BestInputCompanion", "--check-engine", timeout=180)
+        if "Native companion engine pipe OK" not in result:
+            raise RuntimeError("The companion did not complete the engine pipe check.")
+        print("Native companion engine pipe OK (headless).", flush=True)
         (work / "components-ready").touch()
     if release:
         release.notarize_apps(helpers, "Nerva-Input-Native-Components", [ime, companion])
@@ -110,8 +131,9 @@ def build(work: Path, signer: Signing | None):
             lambda app: check_installer(app, signer),
         )
     else:
+        check_package(setup)
         count = inspect_payload(setup)
-        print(f"Dry run passed ({count} files). No signing, notarization or installation.", flush=True)
+        print(f"Dry run passed ({count} files). No release signing, notarization or installation.", flush=True)
 
 
 def main():
