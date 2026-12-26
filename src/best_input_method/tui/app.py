@@ -399,7 +399,7 @@ class BestInputApp(App):
 
     def _copy_to_system_clipboard(self, text: str) -> str:
         self.copy_to_clipboard(text)
-        if sys.platform != "darwin":
+        if self.is_headless or sys.platform != "darwin":
             return "terminal clipboard"
         try:
             subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=1.0)
