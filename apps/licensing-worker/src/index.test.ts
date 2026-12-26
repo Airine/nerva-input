@@ -894,32 +894,61 @@ describe("admin console", () => {
     expect(html).not.toContain(seed.licenseKey);
   });
 
-  it("allows admin token login and stores an HttpOnly admin cookie", async () => {
+  it("issues a one-hour HTTPS-only admin session without returning the API token", async () => {
     env.ADMIN_API_TOKEN = "admin-token";
-
-    const login = await get(env, "/admin?token=admin-token", { Accept: "text/html" });
+    const login = await postForm(env, "/admin/session", new URLSearchParams({token: "admin-token"}),
+      {Origin: "https://license.nerva.test"});
     const cookie = login.headers.get("Set-Cookie") ?? "";
-    const follow = await get(env, "/admin", {
-      Accept: "text/html",
-      Cookie: cookie.split(";")[0] ?? ""
-    });
-    const html = await follow.text();
-
-    expect(login.status).toBe(200);
-    expect(cookie).toContain("nerva_admin=");
+    const headers = {Accept: "text/html", Cookie: cookie.split(";")[0] ?? ""};
+    const follow = await get(env, "/admin", headers);
+    expect(login.status).toBe(303);
+    expect(login.headers.get("Location")).toBe("/admin");
+    expect(login.headers.get("Cache-Control")).toBe("no-store");
+    expect(cookie).toContain("__Host-nerva_admin_session=");
+    expect(cookie).not.toContain("admin-token");
     expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Strict");
+    expect(cookie).toContain("Max-Age=3600");
+    expect(cookie).toContain("Secure");
     expect(follow.status).toBe(200);
-    expect(html).toContain("Nerva Input Admin");
+    const page = await follow.text();
+    expect(page).toContain("Nerva Input Admin");
+    expect(page).toContain("/admin/logout");
+    const logout = await postForm(env, "/admin/logout", new URLSearchParams(),
+      {Origin: "https://license.nerva.test", Cookie: headers.Cookie});
+    expect(logout.status).toBe(303);
+    expect(logout.headers.get("Set-Cookie")).toContain("Max-Age=0");
+
+    const time = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 3601_000);
+    try {
+      expect((await get(env, "/admin", headers)).status).toBe(401);
+    } finally {
+      time.mockRestore();
+    }
   });
 
-  it("rejects invalid admin tokens", async () => {
+  it("uses a password form and never reads admin credentials from a URL", async () => {
     env.ADMIN_API_TOKEN = "admin-token";
+    const login = await get(env, "/admin?token=admin-token", {Accept: "text/html"});
+    expect(login.status).toBe(401);
+    expect(login.headers.get("Set-Cookie")).toBeNull();
+    expect(login.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(await login.text()).toContain('type="password"');
+    const authorized = await get(env, "/admin", {Authorization: "Bearer admin-token"});
+    expect(authorized.status).toBe(200);
+    expect(authorized.headers.get("Set-Cookie")).toBeNull();
+  });
 
-    const response = await get(env, "/admin?token=wrong-token", { Accept: "text/html" });
-    const payload = await json<{ error: string }>(response);
-
-    expect(response.status).toBe(403);
-    expect(payload.error).toBe("admin_required");
+  it("rejects invalid admin credentials and cross-origin form posts", async () => {
+    env.ADMIN_API_TOKEN = "admin-token";
+    for (const [origin, token] of [
+      ["https://license.nerva.test", "wrong-token"], ["https://nerva.input", "admin-token"], ["", "admin-token"]
+    ]) {
+      const result = await postForm(env, "/admin/session", new URLSearchParams({token}), {Origin: origin});
+      expect(result.status).toBe(403);
+      expect(result.headers.get("Set-Cookie")).toBeNull();
+    }
+    expect((await get(env, "/admin", {Authorization: "Bearer wrong-token"})).status).toBe(403);
   });
 
   it("denies admin access when no email allowlist is configured", async () => {
@@ -1278,6 +1307,24 @@ describe("CORS", () => {
     env.STRIPE_SECRET_KEY = "sk_stripe_test";
     env.STRIPE_PRICE_ID = "price_subscription_monthly";
     env.PUBLIC_CHECKOUT_ORIGINS = "https://nerva.input";
+  });
+
+  it("limits browser origins to configured public pages and reserves admin for same-origin use", async () => {
+    const requests = [
+      ["/v1/billing/checkout", "https://unlisted.invalid"],
+      ["/v1/account/licenses", "null"],
+      ["/admin", "https://nerva.input"],
+      ["/v1/admin/licenses", "https://nerva.input"]
+    ];
+    for (const [path, origin] of requests) {
+      const response = await get(env, path, {Origin: origin});
+      expect(response.status).toBe(403);
+      expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    }
+    env.PUBLIC_APP_URL = "https://app.example.com/";
+    const response = await get(env, "/health", {Origin: "https://app.example.com"});
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("https://app.example.com");
+    expect(response.headers.get("Vary")).toContain("Origin");
   });
 
   it("answers public API preflight requests", async () => {

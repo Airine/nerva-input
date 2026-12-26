@@ -116,34 +116,37 @@ type AccessJwk = JsonWebKey & { kid?: string };
 const encoder = new TextEncoder();
 const entitlementAlgorithm = { name: "ECDSA", namedCurve: "P-256" } as const;
 
-function corsHeaders(request?: Request) {
-  const origin = request?.headers.get("Origin") ?? "*";
-  return {
-    "Access-Control-Allow-Origin": origin,
-    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-    "Access-Control-Allow-Headers":
-      "Content-Type, Authorization, Stripe-Signature, Cf-Access-Authenticated-User-Email",
-    "Access-Control-Allow-Credentials": "true",
-    "Access-Control-Max-Age": "86400"
-  };
+function allowBrowserOrigin(request: Request, env: Env) {
+  const url = new URL(request.url);
+  const origin = request.headers.get("Origin");
+  if (!origin || origin === url.origin) return true;
+  if (url.pathname === "/admin" || url.pathname.startsWith("/admin/") || url.pathname.startsWith("/v1/admin/")) {
+    return false;
+  }
+  if (origin === "null") return false;
+  return checkoutOriginAllowlist(env).has(origin) ||
+    env.PUBLIC_APP_URL?.replace(/\/+$/, "") === origin;
 }
 
-function withCors(response: Response, request?: Request) {
+function responseHeaders(response: Response, request: Request) {
   const headers = new Headers(response.headers);
-  for (const [key, value] of Object.entries(corsHeaders(request))) {
-    headers.set(key, value);
+  headers.set("Cache-Control", "no-store");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
+  headers.append("Vary", "Origin");
+  const origin = request.headers.get("Origin");
+  if (origin) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    headers.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    headers.set("Access-Control-Allow-Credentials", "true");
+    headers.set("Access-Control-Max-Age", "600");
   }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
     headers
-  });
-}
-
-function preflightResponse(request: Request) {
-  return new Response(null, {
-    status: 204,
-    headers: corsHeaders(request)
   });
 }
 
@@ -706,8 +709,7 @@ async function accessJwtEmail(env: Env, request: Request) {
 }
 
 async function isAdmin(env: Env, request: Request) {
-  const tokenResult = adminTokenResult(env, request);
-  if (tokenResult === "valid") {
+  if (adminTokenResult(env, request) === "valid" || await validAdminSession(env, request)) {
     return true;
   }
   const email = await accessJwtEmail(env, request);
@@ -726,16 +728,8 @@ function adminTokenResult(env: Env, request: Request): "valid" | "invalid" | "mi
   if (!configured) {
     return "missing";
   }
-  const url = new URL(request.url);
-  const queryToken = url.searchParams.get("token")?.trim();
   const authorization = request.headers.get("Authorization") ?? "";
-  const bearerToken = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  const cookieToken = request.headers.get("Cookie")
-    ?.split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("nerva_admin="))
-    ?.slice("nerva_admin=".length);
-  const provided = queryToken ?? bearerToken ?? cookieToken;
+  const provided = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (!provided) {
     return "missing";
   }
@@ -746,22 +740,55 @@ function adminAuthFailure(env: Env, request: Request) {
   return errorResponse(adminTokenResult(env, request) === "invalid" ? 403 : 401, "admin_required");
 }
 
-function withAdminCookie(env: Env, request: Request, response: Response) {
+const adminCookie = "__Host-nerva_admin_session";
+const adminLifetimeSeconds = 3600;
+
+async function validAdminSession(env: Env, request: Request) {
+  const secret = env.ADMIN_API_TOKEN?.trim();
+  if (!secret) return false;
+  const session = request.headers.get("Cookie")?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${adminCookie}=`))
+    ?.slice(adminCookie.length + 1);
+  if (!session || !/^\d{13}\.[A-Za-z0-9_-]{32}\.[a-f0-9]{64}$/.test(session)) return false;
+  const [expiry, nonce, mac] = session.split(".");
+  if (Number(expiry) <= Date.now()) return false;
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const signature = Uint8Array.from(mac.match(/../g) ?? [], (hex) => Number.parseInt(hex, 16));
+  return crypto.subtle.verify("HMAC", key, signature, encoder.encode(`nerva-admin:${expiry}:${nonce}`));
+}
+
+function adminLoginPage() {
+  return new Response(`<!doctype html><html lang="en">
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Nerva Input Admin</title>
+    <body><main><h1>Nerva Input Admin</h1>
+    <form method="post" action="/admin/session">
+      <label>Admin token <input name="token" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Sign in</button>
+    </form></main></body></html>`,
+    {status: 401, headers: {"Content-Type": "text/html; charset=utf-8",
+      "Content-Security-Policy": "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+}
+
+async function startAdminSession(env: Env, request: Request) {
   const url = new URL(request.url);
-  if (adminTokenResult(env, request) !== "valid" || !url.searchParams.has("token")) {
-    return response;
+  if (url.protocol !== "https:" || request.headers.get("Origin") !== url.origin ||
+      request.headers.get("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded") {
+    return errorResponse(403, "admin_required");
   }
-  const headers = new Headers(response.headers);
-  headers.append(
-    "Set-Cookie",
-    `nerva_admin=${encodeURIComponent(env.ADMIN_API_TOKEN?.trim() ?? "")}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=86400`
-  );
-  url.searchParams.delete("token");
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers
-  });
+  const secret = env.ADMIN_API_TOKEN?.trim();
+  if (Number(request.headers.get("Content-Length")) > 8192) return errorResponse(413, "form_too_large");
+  const form = new URLSearchParams(await request.text());
+  if (!secret || form.get("token")?.trim() !== secret) return errorResponse(403, "admin_required");
+  const expiry = Date.now() + adminLifetimeSeconds * 1000;
+  const nonce = randomToken(24);
+  const mac = await hmacHex(secret, `nerva-admin:${expiry}:${nonce}`);
+  return new Response(null, {status: 303, headers: {
+    Location: "/admin",
+    "Set-Cookie": `${adminCookie}=${expiry}.${nonce}.${mac}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${adminLifetimeSeconds}`
+  }});
 }
 
 function wantsHtml(request: Request) {
@@ -1267,6 +1294,7 @@ function escapeHtml(value: unknown) {
 
 async function renderAdminPage(env: Env, request: Request) {
   if (!(await isAdmin(env, request))) {
+    if (env.ADMIN_API_TOKEN?.trim() && wantsHtml(request)) return adminLoginPage();
     return adminAuthFailure(env, request);
   }
   const licenses = await listAdminLicenses(env);
@@ -1342,6 +1370,7 @@ async function renderAdminPage(env: Env, request: Request) {
       </head>
       <body>
         <h1>Nerva Input Admin</h1>
+        ${await validAdminSession(env, request) ? '<form method="post" action="/admin/logout"><button type="submit">Sign out</button></form>' : ""}
         <p>Usage events, activations and license status are visible here. Raw license keys and user input text are not stored.</p>
         <section>
           <h2>Payment submissions</h2>
@@ -1373,11 +1402,7 @@ async function renderAdminPage(env: Env, request: Request) {
         <section><h2>Usage events</h2><p>Open a license detail API route to inspect recent usage/error rows.</p></section>
       </body>
     </html>`;
-  return withAdminCookie(
-    env,
-    request,
-    new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } })
-  );
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
 async function health(env: Env) {
@@ -1880,6 +1905,16 @@ async function route(request: Request, env: Env) {
   if (request.method === "GET" && url.pathname === "/health") {
     return health(env);
   }
+  if (request.method === "POST" && url.pathname === "/admin/session") {
+    return startAdminSession(env, request);
+  }
+  if (request.method === "POST" && url.pathname === "/admin/logout") {
+    if (request.headers.get("Origin") !== url.origin) return errorResponse(403, "origin_denied");
+    return new Response(null, {status: 303, headers: {
+      Location: "/admin",
+      "Set-Cookie": `${adminCookie}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`
+    }});
+  }
   if (request.method === "GET" && url.pathname === "/admin") {
     return renderAdminPage(env, request);
   }
@@ -1947,10 +1982,9 @@ async function route(request: Request, env: Env) {
 }
 
 export default {
-  fetch(request: Request, env: Env) {
-    if (request.method === "OPTIONS") {
-      return preflightResponse(request);
-    }
-    return route(request, env).then((response) => withCors(response, request));
+  async fetch(request: Request, env: Env) {
+    if (!allowBrowserOrigin(request, env)) return errorResponse(403, "origin_denied");
+    const response = request.method === "OPTIONS" ? new Response(null, { status: 204 }) : await route(request, env);
+    return responseHeaders(response, request);
   }
 };

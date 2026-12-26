@@ -81,12 +81,12 @@ For the current fastest production path, keep `PAYMENT_PROVIDER = "wechat_manual
 - Set `NEXT_PUBLIC_NERVA_WECHAT_QR_IMAGE_URL` explicitly when enabling the public payment QR image. An empty value keeps the QR unavailable. Configure the Worker’s `WECHAT_QR_IMAGE_URL` separately.
 - Buyers can submit a payment screenshot through the floating support widget on `/pricing`.
 - Screenshot files are stored in R2 under `payment-submissions/<id>/...`; D1 stores only the object key and submission metadata.
-- After payment is confirmed manually, open `/admin?token=<ADMIN_API_TOKEN>`.
+- After payment is confirmed manually, open `/admin` over HTTPS and sign in using the password field or Cloudflare Access. Never put a token in a URL.
 - Review the `Payment submissions` queue and click `Approve`.
 - Copy the one-time plaintext license key from the result page and send it to the customer.
 - The raw key is not stored; D1 stores only `license_key_hash`.
 
-`ADMIN_API_TOKEN` is the fast admin protection mode. Keep it private. Cloudflare Access can be added later by setting `ADMIN_EMAIL_ALLOWLIST`, `CF_ACCESS_TEAM_DOMAIN`, and `CF_ACCESS_AUD`.
+Admin API clients may use the `Authorization` bearer header. The browser gets an HttpOnly, Secure, same-site session for one hour. Existing query links and old cookies no longer authenticate. Prefer Cloudflare Access with `ADMIN_EMAIL_ALLOWLIST`, `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD`. Use the Worker origin for all admin pages and actions. Set `PUBLIC_CHECKOUT_ORIGINS` to the exact trusted origins for public pages, including `nerva://renderer` only when the packaged renderer needs direct access. Do not allow the opaque `null` origin. Restart an existing admin session after this upgrade.
 
 6. Configure lightweight account login.
 
