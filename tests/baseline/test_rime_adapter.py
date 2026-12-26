@@ -16,7 +16,7 @@ def test_rime_adapter_reads_json_from_bridge(tmp_path: Path):
         encoding="utf-8",
     )
     bridge.chmod(0o755)
-    adapter = RimeBaselineAdapter(command=str(bridge))
+    adapter = RimeBaselineAdapter(command=str(bridge), timeout_seconds=10)
 
     result = adapter.decode_pinyin("wozaixie")
 

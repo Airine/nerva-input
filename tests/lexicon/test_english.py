@@ -39,3 +39,27 @@ def test_default_lexicon_protects_rerank_rewrite_and_token():
     matches = lexicon.find_matches("rerank he rewrite yegengfei token")
 
     assert [match.raw for match in matches] == ["rerank", "rewrite", "token"]
+
+
+def test_default_lexicon_protects_flow_companion_terms():
+    lexicon = EnglishLexicon.default()
+
+    matches = lexicon.find_matches("yuanyinshi companion xianzaishihoutaichangzhu flow")
+
+    assert [match.raw for match in matches] == ["companion", "flow"]
+
+
+def test_protects_unknown_english_tokens_when_they_are_not_pinyin_like():
+    lexicon = EnglishLexicon.default()
+
+    matches = lexicon.find_matches("nihao hello world nizhedoushibiebuliao")
+
+    assert [match.raw for match in matches] == ["hello", "world"]
+
+
+def test_does_not_protect_space_delimited_pinyin_tokens_as_unknown_english():
+    lexicon = EnglishLexicon.default()
+
+    matches = lexicon.find_matches("nihao xianzaishihoutaichangzhu nizhedoushibiebuliao")
+
+    assert not matches

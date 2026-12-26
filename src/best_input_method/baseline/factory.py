@@ -16,16 +16,21 @@ class BaselineRuntime:
 
 def create_baseline_runtime() -> BaselineRuntime:
     requested = os.environ.get("BEST_INPUT_METHOD_BASELINE", "rime").lower()
+    if requested not in {"rime", "mock"}:
+        raise ValueError("Choose a baseline of rime or mock.")
     if requested == "rime":
         command = os.environ.get("BEST_INPUT_METHOD_RIME_COMMAND")
         adapter = RimeBaselineAdapter(command=command)
         try:
-            adapter.decode_pinyin("wo")
+            adapter.timeout_seconds = 45.0  # First launch may compile the schema.
+            if not adapter.decode_pinyin("wo").candidates:
+                raise RimeUnavailable("Rime returned no candidates during startup.")
+            adapter.timeout_seconds = 2.0
         except (RimeUnavailable, OSError, subprocess.SubprocessError):
             raise RimeUnavailable(
                 "Rime baseline unavailable. Configure BEST_INPUT_METHOD_RIME_COMMAND "
-                "or set BEST_INPUT_METHOD_BASELINE=mock explicitly for tests."
-            )
+                "and its schema data, or set BEST_INPUT_METHOD_BASELINE=mock explicitly for tests."
+            ) from None
         return BaselineRuntime(
             adapter=adapter,
             name="rime",
