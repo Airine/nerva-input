@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from time import perf_counter
 
-from best_input_method.baseline import BaselineAdapter
+from best_input_method.baseline import BaselineAdapter, RimeUnavailable
 from best_input_method.core.models import Candidate, Span, SpanKind
 from best_input_method.lexicon import EnglishLexicon
 
@@ -44,13 +44,20 @@ class CompositionEngine:
         self.clock = clock
 
     def decode(self, raw: str) -> list[Candidate]:
-        compact_raw = raw.replace(" ", "")
+        if not raw.strip():
+            return []
+        compact_raw = "".join(raw.split())
         tokens = self._tokens(raw)
         english_matches = self.lexicon.find_matches(raw)
         if len(tokens) <= 1 and not english_matches:
-            return self.baseline.decode_pinyin(compact_raw).candidates or [
-                self._fallback_candidate(raw)
-            ]
+            if self.lexicon.contains_joined_phrase(compact_raw):
+                return [self._fallback_candidate(raw)]
+            try:
+                return self.baseline.decode_pinyin(compact_raw).candidates or [
+                    self._fallback_candidate(raw)
+                ]
+            except RimeUnavailable:
+                return [self._fallback_candidate(raw)]
 
         decode_started_at = self.clock()
         parts: list[str] = []
@@ -141,7 +148,7 @@ class CompositionEngine:
         candidate = (
             baseline_candidates[0]
             if baseline_candidates
-            else self._fallback_candidate(raw, start)
+            else self._fallback_candidate(raw)
         )
         parts.append(candidate.text)
         spans.extend(self._offset_spans(candidate.spans, start))

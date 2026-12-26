@@ -1,7 +1,10 @@
 import json
+import os
 import re
 import shutil
 import subprocess
+import threading
+from pathlib import Path
 from time import perf_counter
 
 from best_input_method.baseline.base import BaselineAdapter, BaselineResult
@@ -14,7 +17,8 @@ class RimeUnavailable(RuntimeError):
 
 class RimeBaselineAdapter(BaselineAdapter):
     def __init__(self, command: str | None = None, timeout_seconds: float = 2.0) -> None:
-        self.command = command or shutil.which("best-input-rime-bridge")
+        self.command = os.path.expanduser(command) if command else shutil.which("best-input-rime-bridge")
+        self._bridge_lock = threading.Lock()
         self.timeout_seconds = timeout_seconds
 
     def decode_pinyin(self, raw: str) -> BaselineResult:
@@ -64,7 +68,7 @@ class RimeBaselineAdapter(BaselineAdapter):
             try:
                 texts = self._run_bridge(segment)
                 text = texts[0] if texts else segment
-            except (OSError, subprocess.SubprocessError):
+            except RimeUnavailable:
                 text = segment
                 segment_score = 0.0
 
@@ -99,27 +103,41 @@ class RimeBaselineAdapter(BaselineAdapter):
         )
 
     def _run_bridge(self, raw: str) -> list[str]:
-        completed = subprocess.run(
-            [self.command, raw],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=self.timeout_seconds,
-        )
+        if not raw or "\x00" in raw or "\n" in raw or "\r" in raw:
+            return []
+        # Our bridge accepts stdin so typing never appears in the process list.
+        # Third-party adapters retain the historical single-positional-argument ABI.
+        via_stdin = Path(self.command).name == "best-input-rime-bridge"
+        child_env = {
+            key: value for key, value in os.environ.items()
+            if key in {"PATH", "HOME", "TMPDIR", "LANG", "LC_ALL"}
+            or key.startswith(("BEST_INPUT_METHOD_RIME_", "RIME_"))
+        }
+        try:
+            # Rime opens a mutable user database. Serialize requests to one bridge.
+            with self._bridge_lock:
+                completed = subprocess.run(
+                    [self.command, "--stdin" if via_stdin else raw],
+                    input=raw if via_stdin else None,
+                    check=True,
+                    capture_output=True,
+                    encoding="utf-8",
+                    timeout=self.timeout_seconds,
+                    env=child_env,
+                )
+        except (OSError, subprocess.SubprocessError, UnicodeError):
+            raise RimeUnavailable("Rime decode failed or timed out.") from None
         return self._parse_candidates(completed.stdout)
 
     def _segments(self, raw: str) -> list[tuple[str, int, int]]:
         return [(match.group(0), match.start(), match.end()) for match in re.finditer(r"\S+", raw)]
 
     def _parse_candidates(self, output: str) -> list[str]:
-        output = output.strip()
-        if not output:
-            return []
-
         try:
             payload = json.loads(output)
-        except json.JSONDecodeError:
-            return [line.strip() for line in output.splitlines() if line.strip()]
-
-        candidates = payload.get("candidates", [])
-        return [str(candidate) for candidate in candidates if str(candidate).strip()]
+        except (ValueError, RecursionError):
+            raise RimeUnavailable("Rime bridge returned invalid JSON.") from None
+        items = payload.get("candidates") if isinstance(payload, dict) else None
+        if not isinstance(items, list) or any(not isinstance(item, str) for item in items):
+            raise RimeUnavailable("Rime bridge returned an invalid candidates list.")
+        return list(dict.fromkeys(item for item in items if item.strip() and len(item) <= 8192))[:9]
