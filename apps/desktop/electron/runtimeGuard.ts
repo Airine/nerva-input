@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { IpcMainInvokeEvent, WebContents } from "electron";
 
 export type EngineSession = {
   child: ChildProcess;
@@ -88,6 +89,40 @@ export function isTrustedPage(value: string, renderer: string): boolean {
     return !target.username && !target.password &&
       target.protocol === source.protocol && target.host === source.host;
   } catch { return false; }
+}
+
+export function assertTrustedSender(
+  event: IpcMainInvokeEvent, expected: WebContents | undefined, renderer: string
+) {
+  const frame = event.senderFrame;
+  if (!expected || expected.isDestroyed() || event.sender !== expected ||
+      !frame || frame.detached || frame.parent !== null || frame !== expected.mainFrame ||
+      !isTrustedPage(frame.url, renderer)) {
+    throw new Error("untrusted_ipc_sender");
+  }
+}
+
+function legacyMachineId(file: string): string | null {
+  try {
+    if (!fs.lstatSync(file).isFile()) return null;
+    const value: unknown = JSON.parse(fs.readFileSync(file, "utf8"))?.machine_id;
+    return typeof value === "string" && value.trim() ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function migrateMachineId(
+  file: string, existing: string | null, store: (id: string) => Promise<boolean>
+) {
+  const legacy = legacyMachineId(file);
+  if (!legacy || (existing && existing !== legacy)) return existing;
+  // Retain the only usable copy on failure. Recheck after the asynchronous
+  // encrypted write so a different identity is never removed.
+  if (await store(legacy) && legacyMachineId(file) === legacy) {
+    fs.rmSync(file, { force: true });
+  }
+  return legacy;
 }
 
 export function isHTTPS(value: unknown): value is string {

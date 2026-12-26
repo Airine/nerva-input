@@ -816,3 +816,17 @@ def test_dashboard_can_configure_deepseek_api_key_via_ipc():
     assert "setDeepSeekConfig" in preload
     assert "DeepSeek API Key" in dashboard
     assert "保存 DeepSeek 配置" in dashboard
+
+
+def test_privileged_ipc_is_scoped_to_the_expected_window_and_keeps_macos_edit_shortcuts():
+    main = Path("apps/desktop/electron/main.ts").read_text()
+    assert main.count("ipcMain.handle(") == 1
+    registration = main.split("ipcMain.handle(channel,", 1)[1].split("const gotSingleInstanceLock", 1)[0]
+    assert registration.index("assertTrustedSender(event,") < registration.index("return handler(")
+    for channel in ("set-deepseek-config", "activate-license", "reset-permission-grants",
+                    "open-permission-settings", "get-license-status", "open-billing-portal"):
+        assert f'handleTrusted("settings", "best-input:{channel}"' in main
+    for channel in ("commit-text", "cancel-flow", "get-focus-placement", "set-overlay-layout"):
+        assert f'handleTrusted("overlay", "best-input:{channel}"' in main
+    assert 'role: "editMenu"' in main
+    assert "Menu.setApplicationMenu(null)" not in main

@@ -15,7 +15,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createPublicKey, verify as verifySignature, type JsonWebKey as NodeJsonWebKey } from "node:crypto";
 import fs from "node:fs";
 import {
-  checkedSettings, engineRequest, isHTTPS, isTrustedPage, launchEngine, writePrivateFile,
+  assertTrustedSender, checkedSettings, engineRequest, isHTTPS, isTrustedPage, launchEngine, migrateMachineId, writePrivateFile,
   type EngineSession
 } from "./runtimeGuard";
 import {
@@ -445,16 +445,10 @@ function readJsonFile<T>(filePath: string): T | null {
 
 async function getOrCreateMachineId() {
   const service = "Nerva Input Machine ID";
-  const existing = await readKeychainSecret(service);
-  if (existing) {
-    return existing;
-  }
-
-  const fallback = readJsonFile<{ machine_id?: string }>(machineIdFallbackPath());
-  if (fallback?.machine_id) {
-    void writeKeychainSecret(service, fallback.machine_id);
-    return fallback.machine_id;
-  }
+  const existing = await migrateMachineId(
+    machineIdFallbackPath(), await readKeychainSecret(service), id => writeKeychainSecret(service, id)
+  );
+  if (existing) return existing;
 
   const machineId = crypto.randomUUID();
   if (!(await writeKeychainSecret(service, machineId))) {
@@ -1747,6 +1741,22 @@ async function toggleOverlay() {
   setFlowTapActive(true);
 }
 
+// Settings owns persistent configuration and system preferences. Only the
+// non-focusable overlay may commit or cancel a captured flow. The prototype
+// in the settings renderer also uses the text-only decode/rewrite adapter.
+function handleTrusted<Args extends unknown[], Result>(
+  role: "settings" | "overlay" | "renderer",
+  channel: string,
+  handler: (event: Electron.IpcMainInvokeEvent, ...args: Args) => Result
+) {
+  ipcMain.handle(channel, (event, ...args) => {
+    const overlay = role === "overlay" || (role === "renderer" && event.sender === overlayWindow?.webContents);
+    const owner = overlay ? overlayWindow : settingsWindow;
+    assertTrustedSender(event, owner?.webContents, app.isPackaged ? rendererUrlForRoute() : rendererUrl);
+    return handler(event, ...args as Args);
+  });
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
@@ -1772,7 +1782,9 @@ app.on("second-instance", (_event, argv) => {
 });
 
 app.whenReady().then(async () => {
-  Menu.setApplicationMenu(null);
+  Menu.setApplicationMenu(process.platform === "darwin" ? Menu.buildFromTemplate([
+    { role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" }
+  ]) : null);
   registerDeepLinkProtocol();
   try {
     await prepareRuntime();
@@ -1793,7 +1805,7 @@ app.whenReady().then(async () => {
     void toggleOverlay();
   });
 
-  ipcMain.handle("best-input:commit-text", async (event, text: string) => {
+  handleTrusted("overlay", "best-input:commit-text", async (event, text: string) => {
     const snapshot = lastFocusSnapshot;
     if (!snapshot?.pid || event.sender !== overlayWindow?.webContents || !overlayWindow.isVisible()) {
       return { ok: false, error: "target_changed" };
@@ -1840,7 +1852,7 @@ app.whenReady().then(async () => {
     return response;
   });
 
-  ipcMain.handle("best-input:cancel-flow", () => {
+  handleTrusted("overlay", "best-input:cancel-flow", () => {
     setFlowTapActive(false);
     overlayWindow?.hide();
     overlayLayout = "bar";
@@ -1849,12 +1861,12 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  ipcMain.handle("best-input:get-focus-placement", () => {
+  handleTrusted("overlay", "best-input:get-focus-placement", () => {
     lastFlowPlacement = flowPlacementForFocusSnapshot(lastFocusSnapshot);
     return lastFlowPlacement;
   });
 
-  ipcMain.handle("best-input:set-overlay-layout", (_event, layout: OverlayLayout) => {
+  handleTrusted("overlay", "best-input:set-overlay-layout", (_event, layout: OverlayLayout) => {
     overlayLayout = layout === "panel" ? "panel" : "bar";
     if (!overlayWindow || !overlayWindow.isVisible()) {
       return { ok: true };
@@ -1866,45 +1878,45 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  ipcMain.handle("best-input:get-deepseek-config", () => {
+  handleTrusted("settings", "best-input:get-deepseek-config", () => {
     return readDeepSeekConfig();
   });
 
-  ipcMain.handle("best-input:set-deepseek-config", (_event, input: DeepSeekConfigInput) => {
+  handleTrusted("settings", "best-input:set-deepseek-config", (_event, input: DeepSeekConfigInput) => {
     return writeDeepSeekConfig(input);
   });
 
-  ipcMain.handle("best-input:get-license-status", () => {
+  handleTrusted("settings", "best-input:get-license-status", () => {
     return publicLicenseStatus();
   });
 
-  ipcMain.handle("best-input:activate-license", async (_event, input: LicenseActivationInput) => {
+  handleTrusted("settings", "best-input:activate-license", async (_event, input: LicenseActivationInput) => {
     return await activateLicense(input);
   });
 
-  ipcMain.handle("best-input:refresh-license", async () => {
+  handleTrusted("settings", "best-input:refresh-license", async () => {
     return await refreshLicense();
   });
 
-  ipcMain.handle("best-input:open-billing-checkout", async () => {
+  handleTrusted("settings", "best-input:open-billing-checkout", async () => {
     return await openBillingCheckout();
   });
 
-  ipcMain.handle("best-input:open-billing-portal", async () => {
+  handleTrusted("settings", "best-input:open-billing-portal", async () => {
     return await openBillingPortal();
   });
 
-  ipcMain.handle("best-input:get-runtime-status", async () => {
+  handleTrusted("settings", "best-input:get-runtime-status", async () => {
     return await refreshRuntimeStatus();
   });
 
-  ipcMain.handle("best-input:reset-permission-grants", async () => {
+  handleTrusted("settings", "best-input:reset-permission-grants", async () => {
     return await resetPermissionGrants();
   });
 
-  ipcMain.handle(
-    "best-input:open-permission-settings",
+  handleTrusted("settings", "best-input:open-permission-settings",
     (_event, target: "accessibility" | "inputMonitoring") => {
+      if (target !== "accessibility" && target !== "inputMonitoring") throw new Error("invalid_permission");
       if (target === "accessibility") {
         systemPreferences.isTrustedAccessibilityClient(true);
       }
@@ -1919,11 +1931,11 @@ app.whenReady().then(async () => {
     }
   );
 
-  ipcMain.handle("best-input:decode-input", (_event, raw: string) => {
+  handleTrusted("renderer", "best-input:decode-input", (_event, raw: string) => {
     return proxyDecodeInput(raw);
   });
 
-  ipcMain.handle("best-input:rewrite-text", (_event, text: string) => {
+  handleTrusted("renderer", "best-input:rewrite-text", (_event, text: string) => {
     return proxyRewriteText(text);
   });
 });

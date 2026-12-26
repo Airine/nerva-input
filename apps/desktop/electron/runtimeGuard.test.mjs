@@ -9,7 +9,7 @@ import {
 } from "./licenseGuard.ts";
 import { readFlowSettings } from "../src/features/flow/settings.ts";
 import {
-  checkedSettings, engineRequest, isHTTPS, isTrustedPage, launchEngine, parseReadyLine, writePrivateFile
+  assertTrustedSender, checkedSettings, engineRequest, isHTTPS, isTrustedPage, launchEngine, migrateMachineId, parseReadyLine, writePrivateFile
 } from "./runtimeGuard.ts";
 
 function fixture(t) {
@@ -224,4 +224,45 @@ test("license changes run serially even when an earlier activation fails", async
   await assert.rejects(first);
   await second;
   assert.deepEqual(events, ["start", "failed", "refresh"]);
+});
+
+test("privileged IPC requires the intended live window and its main renderer frame", () => {
+  const trusted = "nerva://renderer";
+  const frame = { parent: null, detached: false, url: "nerva://renderer/settings" };
+  const owner = { mainFrame: frame, isDestroyed: () => false };
+  const event = { sender: owner, senderFrame: frame };
+  assert.doesNotThrow(() => assertTrustedSender(event, owner, trusted));
+  for (const wrongOwner of [undefined, { ...owner }, { ...owner, isDestroyed: () => true }]) {
+    assert.throws(() => assertTrustedSender(event, wrongOwner, trusted), /untrusted_ipc_sender/);
+  }
+  for (const child of [null, { ...frame }, { ...frame, parent: frame }]) {
+    assert.throws(() => assertTrustedSender({ ...event, senderFrame: child }, owner, trusted));
+  }
+  for (const other of [
+    { ...frame, detached: true }, { ...frame, parent: frame },
+    ...["https://renderer", "nerva://renderer.example", "nerva://renderer:1234",
+      "nerva://user@renderer", "nerva://activate", "file:///settings", "about:blank"].map(url => ({ ...frame, url }))
+  ]) {
+    const sender = { ...owner, mainFrame: other };
+    assert.throws(() => assertTrustedSender({ sender, senderFrame: other }, sender, trusted));
+  }
+});
+
+test("machine migration retires only the matching plaintext after encrypted persistence", async t => {
+  const file = path.join(fixture(t), "machine.json");
+  fs.writeFileSync(file, JSON.stringify({ machine_id: "original" }));
+  assert.equal(await migrateMachineId(file, null, async () => false), "original");
+  assert.ok(fs.existsSync(file));
+  assert.equal(await migrateMachineId(file, "different", async () => assert.fail()), "different");
+  assert.ok(fs.existsSync(file));
+  await migrateMachineId(file, null, async () => {
+    fs.writeFileSync(file, JSON.stringify({ machine_id: "changed" }));
+    return true;
+  });
+  assert.equal(JSON.parse(fs.readFileSync(file)).machine_id, "changed");
+  assert.equal(await migrateMachineId(file, null, async id => {
+    assert.ok(fs.existsSync(file));
+    return id === "changed";
+  }), "changed");
+  assert.equal(fs.existsSync(file), false);
 });
