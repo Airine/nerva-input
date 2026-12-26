@@ -1,5 +1,8 @@
 import json
+import re
 from typing import Protocol
+
+from best_input_method.lexicon import EnglishLexicon
 
 
 class JsonChatClient(Protocol):
@@ -34,31 +37,33 @@ class DeepSeekRewriteProvider:
     def _valid_rewrites(self, source_text: str, payload: dict) -> list[str]:
         source_has_chinese = self._contains_chinese(source_text)
         rewrites: list[str] = []
-        for item in payload.get("rewrites", []):
-            rewrite = str(item).strip()
+        items = payload.get("rewrites") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            return []
+        required = self._required_phrases(source_text)
+        for item in items:
+            if not isinstance(item, str) or len(item) > 8192 or any(ord(ch) < 32 for ch in item):
+                continue
+            rewrite = item.strip()
             if not rewrite:
                 continue
             if source_has_chinese and not self._contains_chinese(rewrite):
                 continue
-            if self._drops_required_phrases(source_text, rewrite):
+            if rewrite in rewrites or any(phrase not in rewrite for phrase in required):
                 continue
             rewrites.append(rewrite)
+            if len(rewrites) == 5:
+                break
         return rewrites
 
     def _contains_chinese(self, text: str) -> bool:
         return any("\u4e00" <= char <= "\u9fff" for char in text)
 
-    def _drops_required_phrases(self, source_text: str, rewrite: str) -> bool:
-        for phrase in self._required_phrases(source_text):
-            if phrase not in rewrite:
-                return True
-        return False
-
     def _required_phrases(self, source_text: str) -> list[str]:
-        phrases = []
-        for phrase in ["性能优化", "句子一长", "卡顿"]:
-            if phrase in source_text:
-                phrases.append(phrase)
+        phrases = [term for term in ("性能优化", "句子一长", "卡顿") if term in source_text]
+        for term in EnglishLexicon.default().phrases:
+            pattern = r"(?<![A-Za-z0-9_])" + re.escape(term) + r"(?![A-Za-z0-9_])"
+            phrases.extend(re.findall(pattern, source_text, re.IGNORECASE))
         return phrases
 
     def _system_prompt(self) -> str:
