@@ -54,106 +54,35 @@ final class BestInputCompositionTests: XCTestCase {
         XCTAssertFalse(snapshot.requiresInputFocus)
     }
 
-    func testSnapshotPublisherStoresLatestNonFocusedFlowBarState() {
-        let publisher = FlowBarSnapshotPublisher(
-            notifier: RecordingFlowBarSnapshotNotifier(),
-            companionLauncher: RecordingFlowBarCompanionLauncher()
-        )
-        let snapshot = FlowBarSnapshot(
-            rawInput: "wozaixie",
-            candidates: [
-                FlowBarCandidateSnapshot(index: 1, text: "我在写", detail: "local 10.0")
-            ],
-            selectedCandidateIndex: 1,
-            requiresInputFocus: false
-        )
-
-        publisher.publish(snapshot)
-
-        XCTAssertEqual(publisher.latest, snapshot)
-    }
-
-    func testSnapshotPublisherLaunchesCompanionBeforePublishing() {
-        let notifier = RecordingFlowBarSnapshotNotifier()
-        let launcher = RecordingFlowBarCompanionLauncher(launchResult: false)
-        let publisher = FlowBarSnapshotPublisher(
-            notifier: notifier,
-            companionLauncher: launcher
-        )
-        let snapshot = FlowBarSnapshot(
-            rawInput: "wozaixie",
-            candidates: [
-                FlowBarCandidateSnapshot(index: 1, text: "我在写", detail: "local 10.0")
-            ],
-            selectedCandidateIndex: 1,
-            requiresInputFocus: false
-        )
-
-        publisher.publish(snapshot)
-
-        XCTAssertEqual(launcher.launchCount, 1)
-        XCTAssertEqual(notifier.publishedSnapshots, [snapshot])
-    }
-
-    func testSnapshotPublisherReplaysFirstSnapshotAfterColdLaunchingCompanion() {
-        let notifier = RecordingFlowBarSnapshotNotifier()
-        let launcher = RecordingFlowBarCompanionLauncher(launchResult: true)
-        let scheduler = RecordingFlowBarSnapshotReplayScheduler()
-        let publisher = FlowBarSnapshotPublisher(
-            notifier: notifier,
-            companionLauncher: launcher,
-            replayScheduler: scheduler
-        )
-        let snapshot = FlowBarSnapshot(
-            rawInput: "wozaixie",
-            candidates: [
-                FlowBarCandidateSnapshot(index: 1, text: "我在写", detail: "local 10.0")
-            ],
-            selectedCandidateIndex: 1,
-            requiresInputFocus: false
-        )
-
-        publisher.publish(snapshot)
-
-        XCTAssertEqual(notifier.publishedSnapshots, [snapshot])
-        XCTAssertEqual(scheduler.scheduledSnapshots, [snapshot])
-    }
-
-    func testSnapshotPublisherDoesNotReplayWhenCompanionWasAlreadyRunning() {
-        let notifier = RecordingFlowBarSnapshotNotifier()
-        let launcher = RecordingFlowBarCompanionLauncher(launchResult: false)
-        let scheduler = RecordingFlowBarSnapshotReplayScheduler()
-        let publisher = FlowBarSnapshotPublisher(
-            notifier: notifier,
-            companionLauncher: launcher,
-            replayScheduler: scheduler
-        )
-        let snapshot = FlowBarSnapshot(
-            rawInput: "wozaixie",
-            candidates: [
-                FlowBarCandidateSnapshot(index: 1, text: "我在写", detail: "local 10.0")
-            ],
-            selectedCandidateIndex: 1,
-            requiresInputFocus: false
-        )
-
-        publisher.publish(snapshot)
-
-        XCTAssertTrue(scheduler.scheduledSnapshots.isEmpty)
-    }
-
-    func testSnapshotPublisherClearDoesNotLaunchCompanion() {
-        let notifier = RecordingFlowBarSnapshotNotifier()
-        let launcher = RecordingFlowBarCompanionLauncher()
-        let publisher = FlowBarSnapshotPublisher(
-            notifier: notifier,
-            companionLauncher: launcher
-        )
-
+    func testPublisherUsesOneOrderedStreamWithoutReplay() throws {
+        var messages: [Data?] = []
+        let publisher = FlowBarSnapshotPublisher { messages.append($0) }
+        var composition = BestInputComposition()
         publisher.clear()
+        XCTAssertTrue(messages.isEmpty)
+        composition.append("w", candidates: [])
+        publisher.publish(composition.flowBarSnapshot)
+        composition.append("o", candidates: [EngineCandidate(text: "我", source: "local", score: 10)])
+        publisher.publish(composition.flowBarSnapshot)
+        XCTAssertEqual(publisher.latest, composition.flowBarSnapshot)
+        publisher.clear()
+        publisher.clear()
+        XCTAssertNil(publisher.latest)
+        XCTAssertEqual(messages.count, 3)
+        let values = try messages.compactMap { $0 }.map { try JSONDecoder().decode(FlowBarSnapshot.self, from: $0) }
+        XCTAssertEqual(values.map(\.rawInput), ["w", "wo"])
+        XCTAssertTrue(values.allSatisfy { !$0.requiresInputFocus })
+        XCTAssertNil(messages.last!)
+    }
 
-        XCTAssertEqual(launcher.launchCount, 0)
-        XCTAssertEqual(notifier.clearCount, 1)
+    func testPublisherNeverRequestsKeyboardFocus() {
+        var messages: [Data?] = []
+        let publisher = FlowBarSnapshotPublisher { messages.append($0) }
+        publisher.publish(FlowBarSnapshot(
+            rawInput: "unexpected", candidates: [], selectedCandidateIndex: nil, requiresInputFocus: true
+        ))
+        XCTAssertTrue(messages.isEmpty)
+        XCTAssertNil(publisher.latest)
     }
 
     func testSnapshotEncodesNotificationPayloadForCompanion() throws {
@@ -171,40 +100,5 @@ final class BestInputCompositionTests: XCTestCase {
         XCTAssertTrue(payload.contains("\"rawInput\":\"wozaixie\""))
         XCTAssertTrue(payload.contains("\"requiresInputFocus\":false"))
         XCTAssertTrue(payload.contains("\"text\":\"我在写\""))
-    }
-}
-
-private final class RecordingFlowBarSnapshotNotifier: FlowBarSnapshotNotifying {
-    private(set) var publishedSnapshots: [FlowBarSnapshot] = []
-    private(set) var clearCount = 0
-
-    func publish(_ snapshot: FlowBarSnapshot) throws {
-        publishedSnapshots.append(snapshot)
-    }
-
-    func clear() throws {
-        clearCount += 1
-    }
-}
-
-private final class RecordingFlowBarCompanionLauncher: FlowBarCompanionLaunching {
-    private let launchResult: Bool
-    private(set) var launchCount = 0
-
-    init(launchResult: Bool = false) {
-        self.launchResult = launchResult
-    }
-
-    func launchIfNeeded() -> Bool {
-        launchCount += 1
-        return launchResult
-    }
-}
-
-private final class RecordingFlowBarSnapshotReplayScheduler: FlowBarSnapshotReplayScheduling {
-    private(set) var scheduledSnapshots: [FlowBarSnapshot] = []
-
-    func scheduleReplay(snapshot: FlowBarSnapshot, notifier: FlowBarSnapshotNotifying) {
-        scheduledSnapshots.append(snapshot)
     }
 }

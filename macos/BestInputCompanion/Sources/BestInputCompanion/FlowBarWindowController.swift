@@ -85,18 +85,27 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         show(placement: placement, requiresAccessibilityPermission: false)
     }
 
+    func clearSnapshot() {
+        state = FlowBarState()
+        inputField.stringValue = ""
+        rawTextLabel.stringValue = ""
+        updateCandidates()
+        window?.orderOut(nil)
+    }
+
     func apply(_ snapshot: FlowBarSnapshotMessage) {
         state.apply(snapshot)
         if inputField.stringValue != state.rawInput {
             inputField.stringValue = state.rawInput
         }
         rawTextLabel.stringValue = state.rawInput
-        statusLabel.stringValue = snapshot.requiresInputFocus ? "FOCUS REQUIRED" : "IME"
+        statusLabel.stringValue = snapshot.candidates.isEmpty ? "RAW" : "IME"
         engineLabel.stringValue = "IME"
         updateCandidates()
     }
 
     func submitDefault() {
+        guard presentationMode.acceptsRawInput else { return }
         state.submitDefault()
         statusLabel.stringValue = state.selection.map { "SELECTED: \($0)" } ?? "NO SELECTION"
 
@@ -200,7 +209,8 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
-        panel.isMovableByWindowBackground = true
+        panel.isMovableByWindowBackground = presentationMode.acceptsRawInput
+        panel.ignoresMouseEvents = !presentationMode.acceptsRawInput
         panel.titleVisibility = .hidden
         panel.appearance = NSAppearance(named: .darkAqua)
     }
@@ -397,7 +407,7 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
 
         for hint in [
             ("Enter", "accept"),
-            ("1-5", "choose"),
+            ("1–9", "choose"),
             ("Tab", "switch"),
             ("Esc", "cancel")
         ] {
@@ -437,7 +447,7 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
             return
         }
 
-        for candidate in state.candidates.prefix(4) {
+        for candidate in state.visibleCandidates {
             candidateStack.addArrangedSubview(makeCandidateRow(candidate))
         }
     }
@@ -653,7 +663,7 @@ private final class FlowBarPanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+        if presentationMode.acceptsRawInput, flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
             let text = NSPasteboard.general.string(forType: .string) ?? ""
             flowController?.replaceRawInput(text)
             return true

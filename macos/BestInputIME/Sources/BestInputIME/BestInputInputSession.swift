@@ -62,6 +62,12 @@ struct BestInputInputSession {
         self.decode = decode
     }
 
+    mutating func updateCandidates(_ candidates: [EngineCandidate], for raw: String) -> BestInputSessionAction {
+        guard !raw.isEmpty, raw == composition.rawInput, !candidates.isEmpty else { return .passThrough }
+        composition.replaceCandidates(candidates)
+        return .updateMarkedText(composition.markedText, composition.flowBarSnapshot)
+    }
+
     mutating func handleText(_ string: String?, keyCode: Int) -> BestInputSessionAction {
         if keyCode == BestInputKeyCode.return {
             guard !composition.isEmpty else {

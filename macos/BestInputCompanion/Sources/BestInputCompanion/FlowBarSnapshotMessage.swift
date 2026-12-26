@@ -21,11 +21,9 @@ struct FlowBarSnapshotMessage: Codable, Equatable {
     init(payload: String) throws {
         let data = Data(payload.utf8)
         self = try JSONDecoder().decode(Self.self, from: data)
+        guard !requiresInputFocus, !rawInput.isEmpty, rawInput.count <= 2048,
+              candidates.count <= 9, candidates.enumerated().allSatisfy({ index, value in
+                  value.index == index + 1 && !value.text.isEmpty && value.text.count <= 8192
+              }) else { throw CocoaError(.coderInvalidValue) }
     }
-}
-
-enum FlowBarSnapshotNotification {
-    static let name = Notification.Name("com.bestinput.flowbar.snapshot")
-    static let clearName = Notification.Name("com.bestinput.flowbar.clear")
-    static let payloadUserInfoKey = "payload"
 }

@@ -5,12 +5,10 @@ import InputMethodKit
 final class BestInputController: IMKInputController {
     private let engineClient = EngineClient()
     private let flowBarPublisher = FlowBarSnapshotPublisher()
-    private lazy var inputSession = BestInputInputSession { [engineClient] raw in
-        raw.isEmpty ? [] : engineClient.decode(raw: raw)
-    }
+    private var inputSession = BestInputInputSession { _ in [] }
+    private var pending: PendingDecode?
 
     override func inputText(_ string: String!, key keyCode: Int, modifiers flags: Int, client sender: Any!) -> Bool {
-        debugLog("inputText string=\(string ?? "nil") keyCode=\(keyCode) flags=\(flags)")
         let modifiers = NSEvent.ModifierFlags(rawValue: UInt(flags))
         return route(characters: string, keyCode: keyCode, modifiers: modifiers, client: sender as? IMKTextInput)
     }
@@ -20,7 +18,6 @@ final class BestInputController: IMKInputController {
             return false
         }
 
-        debugLog("handleEvent characters=\(event.characters ?? "nil") keyCode=\(event.keyCode) modifiers=\(event.modifierFlags.rawValue)")
         return route(
             characters: event.characters,
             keyCode: Int(event.keyCode),
@@ -46,7 +43,7 @@ final class BestInputController: IMKInputController {
             return passThroughCommitting(client: client)
         }
 
-        return apply(inputSession.handleText(characters, keyCode: keyCode), client: client)
+        return handleInput(characters, keyCode: keyCode, client: client)
     }
 
     private func passThroughCommitting(client: IMKTextInput?) -> Bool {
@@ -54,12 +51,11 @@ final class BestInputController: IMKInputController {
             return false
         }
 
-        _ = apply(inputSession.handleText(nil, keyCode: BestInputKeyCode.return), client: client)
+        _ = handleInput(nil, keyCode: BestInputKeyCode.return, client: client)
         return false
     }
 
     override func didCommand(by selector: Selector!, client sender: Any!) -> Bool {
-        debugLog("didCommand selector=\(selector.map { NSStringFromSelector($0) } ?? "nil")")
         let keyCode: Int
         switch selector {
         case Selector(("insertSpace:")):
@@ -76,16 +72,51 @@ final class BestInputController: IMKInputController {
             return false
         }
 
-        return apply(inputSession.handleText(nil, keyCode: keyCode), client: sender as? IMKTextInput)
+        return handleInput(nil, keyCode: keyCode, client: sender as? IMKTextInput)
     }
 
     override func commitComposition(_ sender: Any!) {
-        debugLog("commitComposition")
-        _ = apply(inputSession.handleText(nil, keyCode: BestInputKeyCode.return), client: sender as? IMKTextInput)
+        _ = handleInput(nil, keyCode: BestInputKeyCode.return, client: sender as? IMKTextInput)
+    }
+
+    override func deactivateServer(_ sender: Any!) {
+        pending?.cancel()
+        pending = nil
+        flowBarPublisher.clear()
+        super.deactivateServer(sender)
+        _ = inputSession.handleText(nil, keyCode: BestInputKeyCode.escape)
+    }
+
+    private func handleInput(_ string: String?, keyCode: Int, client: IMKTextInput?) -> Bool {
+        guard let client else { return false }
+        let previous = inputSession.composition.rawInput
+        let selecting = keyCode == BestInputKeyCode.return || keyCode == BestInputKeyCode.tab
+            || (string.flatMap(Int.init).map { (1...9).contains($0) } ?? false)
+        if selecting, let pending {
+            let ready = pending.candidates(waitingUpTo: 0.12)
+            if !ready.isEmpty {
+                self.pending = nil
+                _ = inputSession.updateCandidates(ready, for: previous)
+            }
+        }
+        let action = inputSession.handleText(string, keyCode: keyCode)
+        let raw = inputSession.composition.rawInput
+        if raw != previous {
+            pending?.cancel()
+            pending = nil
+            if !raw.isEmpty {
+                pending = engineClient.start(raw: raw) { [weak self, weak target = client as AnyObject] response in
+                    guard let self, self.pending === response, let target = target as? IMKTextInput else { return }
+                    self.pending = nil
+                    let update = self.inputSession.updateCandidates(response.candidates(), for: raw)
+                    _ = self.apply(update, client: target)
+                }
+            }
+        }
+        return apply(action, client: client)
     }
 
     private func apply(_ action: BestInputSessionAction, client: IMKTextInput?) -> Bool {
-        debugLog("action=\(action)")
         switch action {
         case .passThrough:
             return false
@@ -112,21 +143,6 @@ final class BestInputController: IMKInputController {
                 replacementRange: NSRange(location: NSNotFound, length: NSNotFound)
             )
             return true
-        }
-    }
-
-    private func debugLog(_ message: String) {
-        let path = "/tmp/bestinput-ime-debug-events"
-        guard FileManager.default.fileExists(atPath: path) else {
-            return
-        }
-
-        let line = "\(Date()) \(message)\n"
-        if let data = line.data(using: .utf8),
-           let handle = FileHandle(forWritingAtPath: path) {
-            handle.seekToEndOfFile()
-            handle.write(data)
-            try? handle.close()
         }
     }
 }

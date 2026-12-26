@@ -7,9 +7,11 @@ let package = Package(
     products: [
         .executable(name: "BestInputIME", targets: ["BestInputIME"])
     ],
+    dependencies: [.package(path: "../BestInputTransport")],
     targets: [
         .executableTarget(
             name: "BestInputIME",
+            dependencies: ["BestInputTransport"],
             path: "Sources/BestInputIME",
             exclude: [
                 "BestInput.tiff",
