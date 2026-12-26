@@ -19,7 +19,7 @@ import {
   type EngineSession
 } from "./runtimeGuard";
 import {
-  canRefreshLicense, failedLicenseRefresh, normalizeStoredLicense, postLicenseApi, serializeLicenseChanges,
+  canRefreshLicense, createActivationPrefill, failedLicenseRefresh, normalizeStoredLicense, postLicenseApi, serializeLicenseChanges,
   type LicenseLocalState, type SignedEntitlement, type VerifiedSignedEntitlement
 } from "./licenseGuard";
 import path from "node:path";
@@ -92,7 +92,7 @@ const entitlementPublicKey = app.isPackaged
   ? packagedLicenseConfig.entitlementPublicKey ?? ""
   : process.env.NERVA_ENTITLEMENT_PUBLIC_KEY ?? "";
 let staticRendererProtocolRegistered = false;
-const pendingActivationDeepLinks: string[] = [];
+const activationPrefill = createActivationPrefill();
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -857,18 +857,6 @@ function activationDeepLinkFromArgs(argv: string[]) {
   return argv.find((arg) => arg.startsWith(activationDeepLinkPrefix)) ?? null;
 }
 
-function licenseKeyFromActivationDeepLink(value: string) {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== `${appProtocol}:` || url.hostname !== "activate") {
-      return "";
-    }
-    return url.searchParams.get("license_key")?.trim() ?? "";
-  } catch {
-    return "";
-  }
-}
-
 function focusSettingsWindow() {
   if (!settingsWindow) {
     createSettingsWindow();
@@ -880,36 +868,12 @@ function focusSettingsWindow() {
   settingsWindow?.focus();
 }
 
-async function handleActivationDeepLink(value: string) {
-  const licenseKey = licenseKeyFromActivationDeepLink(value);
-  if (!licenseKey) {
-    return { ok: false, error: "invalid_activation_link" };
-  }
-  if (!runtimeReady) {
-    pendingActivationDeepLinks.push(value);
-    return { ok: true, queued: true };
-  }
-
-  try {
-    const state = await activateLicense({ licenseKey });
-    focusSettingsWindow();
-    settingsWindow?.webContents.send("best-input:license-status-updated", publicLicenseStatus());
-    return { ok: state.status === "active", state };
-  } catch (error) {
-    console.error(`${logPrefix} activation deep link failed`);
-    focusSettingsWindow();
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : "activation_failed"
-    };
-  }
-}
-
-async function drainActivationDeepLinks() {
-  const links = pendingActivationDeepLinks.splice(0);
-  for (const link of links) {
-    await handleActivationDeepLink(link);
-  }
+function handleActivationDeepLink(value: string) {
+  if (!activationPrefill.offer(value) || !runtimeReady) return;
+  focusSettingsWindow();
+  // No key in the notification, URL, logs or persistent storage. A newly
+  // created panel will also request pending input when its listener mounts.
+  settingsWindow?.webContents.send("best-input:activation-prefill-available");
 }
 
 async function ensureFlowEntitled() {
@@ -1764,18 +1728,18 @@ if (!gotSingleInstanceLock) {
 
 const startupActivationDeepLink = activationDeepLinkFromArgs(process.argv);
 if (startupActivationDeepLink) {
-  pendingActivationDeepLinks.push(startupActivationDeepLink);
+  handleActivationDeepLink(startupActivationDeepLink);
 }
 
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  void handleActivationDeepLink(url);
+  handleActivationDeepLink(url);
 });
 
 app.on("second-instance", (_event, argv) => {
   const deepLink = activationDeepLinkFromArgs(argv);
   if (deepLink) {
-    void handleActivationDeepLink(deepLink);
+    handleActivationDeepLink(deepLink);
     return;
   }
   if (runtimeReady) focusSettingsWindow();
@@ -1800,7 +1764,6 @@ app.whenReady().then(async () => {
   startFlowTap();
   void scheduleLicenseRefresh();
   void refreshLicenseIfDue();
-  void drainActivationDeepLinks();
   globalShortcut.register("Alt+Space", () => {
     void toggleOverlay();
   });
@@ -1889,6 +1852,8 @@ app.whenReady().then(async () => {
   handleTrusted("settings", "best-input:get-license-status", () => {
     return publicLicenseStatus();
   });
+
+  handleTrusted("settings", "best-input:take-activation-prefill", () => activationPrefill.take());
 
   handleTrusted("settings", "best-input:activate-license", async (_event, input: LicenseActivationInput) => {
     return await activateLicense(input);

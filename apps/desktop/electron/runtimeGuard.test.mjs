@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
-  canRefreshLicense, failedLicenseRefresh, normalizeStoredLicense, postLicenseApi, serializeLicenseChanges
+  canRefreshLicense, createActivationPrefill, failedLicenseRefresh, normalizeStoredLicense, postLicenseApi, serializeLicenseChanges
 } from "./licenseGuard.ts";
 import { readFlowSettings } from "../src/features/flow/settings.ts";
 import {
@@ -265,4 +265,20 @@ test("machine migration retires only the matching plaintext after encrypted pers
     return id === "changed";
   }), "changed");
   assert.equal(fs.existsSync(file), false);
+});
+
+test("deep links provide only a single-use, expiring settings prefill", () => {
+  const inbox = createActivationPrefill();
+  const url = "nerva://activate?license_key=fixture";
+  assert.equal(inbox.offer(url, now), true);
+  for (const bad of [
+    "https://activate?license_key=value", "nerva://activate.example?license_key=value",
+    "nerva://name@activate?license_key=value", "nerva://activate:1234?license_key=value",
+    "nerva://activate/path?license_key=value", "nerva://activate?license_key=%0Avalue",
+    url + "&license_key=second", url + "a".repeat(513), "nerva://activate"
+  ]) assert.equal(inbox.offer(bad, now), false);
+  assert.equal(inbox.take(now), "fixture");
+  assert.equal(inbox.take(now), null);
+  inbox.offer(url, now);
+  assert.equal(inbox.take(now + 300_000), null);
 });

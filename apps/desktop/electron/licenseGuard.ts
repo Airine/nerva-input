@@ -142,3 +142,28 @@ export function serializeLicenseChanges() {
     return next;
   };
 }
+
+// A link is a suggestion, never permission to change the encrypted license.
+// Keep a single short-lived value in memory and deliver it only once to settings.
+export function createActivationPrefill() {
+  let pending: { key: string; expires: number } | undefined;
+  return {
+    offer(value: string, now = Date.now()) {
+      if (value.length > 4096 || /[\r\n\0]/.test(value)) return false;
+      let url: URL;
+      try { url = new URL(value); } catch { return false; }
+      const keys = url.searchParams.getAll("license_key");
+      const key = keys[0]?.trim();
+      if (url.protocol !== "nerva:" || url.host !== "activate" || url.username || url.password ||
+          !["", "/"].includes(url.pathname) || url.hash || keys.length !== 1 ||
+          !key || key.length > 512 || /[\r\n\0]/.test(keys[0])) return false;
+      pending = { key, expires: now + 5 * 60_000 };
+      return true;
+    },
+    take(now = Date.now()) {
+      const value = pending;
+      pending = undefined;
+      return value && now < value.expires ? value.key : null;
+    }
+  };
+}

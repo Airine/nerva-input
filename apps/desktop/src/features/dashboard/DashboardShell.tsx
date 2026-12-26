@@ -64,6 +64,8 @@ type DashboardWindow = Window & {
       model?: string;
     }): Promise<DeepSeekConfig>;
     getLicenseStatus?(): Promise<LicenseState>;
+    takeActivationPrefill?(): Promise<string | null>;
+    onActivationPrefillAvailable?(callback: () => void): () => void;
     activateLicense?(input: { licenseKey?: string }): Promise<LicenseState>;
     refreshLicense?(): Promise<LicenseState>;
     openBillingCheckout?(): Promise<{ ok: boolean; url?: string; error?: string | null }>;
@@ -282,6 +284,7 @@ function licenseTone(status: LicenseState["status"] | undefined) {
 function LicensePanel() {
   const [licenseState, setLicenseState] = useState<LicenseState | null>(null);
   const [licenseKey, setLicenseKey] = useState("");
+  const [linkKey, setLinkKey] = useState("");
   const [licenseMessage, setLicenseMessage] = useState("读取许可证状态中");
   const bestInput = typeof window === "undefined" ? undefined : (window as DashboardWindow).bestInput;
 
@@ -303,19 +306,32 @@ function LicensePanel() {
       setLicenseState(state);
       setLicenseMessage(licenseMessageFor(state));
     });
-    return () => unsubscribe?.();
+    const loadPrefill = () => {
+      void bestInput?.takeActivationPrefill?.()
+        .then(key => { if (key) setLinkKey(current => current || key); })
+        .catch(() => setLicenseMessage("无法读取激活链接，请手动输入密钥。"));
+    };
+    const stopPrefill = bestInput?.onActivationPrefillAvailable?.(loadPrefill);
+    loadPrefill();
+    return () => {
+      unsubscribe?.();
+      stopPrefill?.();
+    };
   }, [bestInput, refreshLicenseState]);
 
   const activateLicense = async () => {
     setLicenseMessage("激活许可证中");
     try {
-      const state = await bestInput?.activateLicense?.({ licenseKey });
+      const state = await bestInput?.activateLicense?.({ licenseKey: licenseKey || linkKey });
       if (!state) {
         setLicenseMessage("当前运行环境不支持激活");
         return;
       }
       setLicenseState(state);
-      if (state.status === "active" && !state.error) setLicenseKey("");
+      if (state.status === "active" && !state.error) {
+        setLicenseKey("");
+        setLinkKey("");
+      }
       setLicenseMessage(licenseMessageFor(state));
     } catch {
       setLicenseMessage("激活失败");
@@ -373,11 +389,17 @@ function LicensePanel() {
           <input
             autoComplete="off"
             className="rounded-md border border-white/10 bg-white/[0.06] px-3 py-2 font-mono text-sm text-white outline-none placeholder:text-white/[0.28] focus:border-white/25"
-            onChange={(event) => setLicenseKey(event.target.value)}
+            onChange={(event) => { setLinkKey(""); setLicenseKey(event.target.value); }}
             placeholder="NERVA-..."
             type="password"
-            value={licenseKey}
+            value={licenseKey || linkKey}
           />
+          {linkKey && !licenseKey ? (
+            <span className="text-xs text-amber-200">
+              已从链接填入密钥。确认来源后再点按“激活许可证”，激活成功后会替换当前授权。
+              <button type="button" className="ml-2 underline" onClick={() => setLinkKey("")}>清除</button>
+            </span>
+          ) : null}
         </label>
         <div className="flex flex-wrap gap-2">
           <button

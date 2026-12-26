@@ -340,7 +340,12 @@ def test_desktop_registers_activation_deep_link_for_checkout_success():
     assert "app.on(\"second-instance\"" in main
     assert "handleActivationDeepLink" in main
     assert "nerva://activate" in main
-    assert "activateLicense({ licenseKey" in main
+    handler = main.split("function handleActivationDeepLink", 1)[1].split("function ensureFlowEntitled", 1)[0]
+    assert "activateLicense(" not in handler and "writeStoredLicenseKey(" not in handler
+    assert "activationPrefill.offer(value)" in handler
+    assert 'handleTrusted("settings", "best-input:take-activation-prefill"' in main
+    assert "onActivationPrefillAvailable" in preload and "takeActivationPrefill" in dashboard
+    assert "licenseKey || linkKey" in dashboard and "激活成功后会替换当前授权" in dashboard
     assert "best-input:license-status-updated" in main
     assert "onLicenseStatusUpdated" in preload
     assert "onLicenseStatusUpdated" in dashboard
