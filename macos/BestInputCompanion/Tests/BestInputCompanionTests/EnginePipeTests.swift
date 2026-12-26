@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import BestInputCompanion
@@ -37,4 +38,48 @@ private func withEngine<T>(_ body: String, run: (URL) throws -> T) throws -> T {
 @Test func signedEngineCanBeExercisedWithoutLaunchingAppKit() throws {
     guard let path = ProcessInfo.processInfo.environment["NERVA_TEST_SIGNED_ENGINE"] else { return }
     try EngineProcess.check(executable: URL(filePath: path))
+}
+
+@Test func pollRetriesOnlyInterruptionsAndPreservesTheDeadline() throws {
+    let deadline = ProcessInfo.processInfo.systemUptime + 1
+    var remaining = [Int32]()
+    try EngineProcess.waitFor(42, event: POLLIN, deadline: deadline) { fd, timeout in
+        remaining.append(timeout)
+        if remaining.count == 1 {
+            usleep(5_000)
+            errno = EINTR
+            return -1
+        }
+        fd.revents = Int16(POLLIN)
+        return 1
+    }
+    try #require(remaining.count == 2)
+    #expect(remaining[1] < remaining[0])
+    #expect(throws: CocoaError.self) {
+        try EngineProcess.waitFor(42, event: POLLIN, deadline: deadline) { _, _ in
+            errno = EBADF
+            return -1
+        }
+    }
+    #expect(throws: CocoaError.self) {
+        try EngineProcess.waitFor(42, event: POLLIN, deadline: ProcessInfo.processInfo.systemUptime - 1) { _, _ in
+            Issue.record("Must not poll after the deadline")
+            return 0
+        }
+    }
+}
+
+@Test func unresponsiveEngineCannotOutliveBoundedShutdown() throws {
+    try withEngine("trap '' TERM\nread -r request\nprintf '%s\\n' \"$$\"\nexec /bin/sleep 8\n") { executable in
+        var engine: EngineProcess? = try EngineProcess(executable: executable)
+        let reply = try #require(try engine?.exchange(Data("pid".utf8)))
+        let pid = try #require(Int32(String(decoding: reply, as: UTF8.self)))
+        #expect(Darwin.kill(pid, 0) == 0)
+        let start = ProcessInfo.processInfo.systemUptime
+        engine = nil
+        #expect(ProcessInfo.processInfo.systemUptime - start < 1)
+        let result = Darwin.kill(pid, 0)
+        let error = errno
+        #expect(result == -1 && error == ESRCH)
+    }
 }

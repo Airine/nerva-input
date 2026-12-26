@@ -54,6 +54,7 @@ final class EnginePipe: Sendable {
 
 final class EngineProcess {
     private let process = Process()
+    private let exited = DispatchSemaphore(value: 0)
     private let input = Pipe()
     private let output = Pipe()
     private var cold = true
@@ -70,12 +71,23 @@ final class EngineProcess {
               fcntl(writer, F_SETFL, O_NONBLOCK) == 0 else {
             throw CocoaError(.fileWriteUnknown)
         }
+        process.terminationHandler = { [exited] _ in exited.signal() }
         try process.run()
     }
 
     deinit {
         try? input.fileHandleForWriting.close()
-        if process.isRunning { process.terminate() }
+        guard process.isRunning else { return }
+        let pid = process.processIdentifier
+        guard pid > 0 else { return }
+        process.terminate()
+        // A broken decoder may ignore both EOF and SIGTERM. Bound teardown on
+        // the private decode queue and target only this child, never its group.
+        if exited.wait(timeout: .now() + .milliseconds(150)) == .timedOut,
+           process.isRunning, process.processIdentifier == pid {
+            Darwin.kill(pid, SIGKILL)
+            _ = exited.wait(timeout: .now() + .milliseconds(150))
+        }
     }
 
     func exchange(_ data: Data) throws -> Data {
@@ -89,7 +101,7 @@ final class EngineProcess {
             guard let start = buffer.baseAddress else { throw CocoaError(.fileWriteUnknown) }
             var position = 0
             while position < buffer.count {
-                try waitFor(writer, event: POLLOUT, deadline: deadline)
+                try Self.waitFor(writer, event: POLLOUT, deadline: deadline)
                 let count = Darwin.write(writer, start + position, buffer.count - position)
                 if count < 0 && (errno == EAGAIN || errno == EINTR) { continue }
                 guard count > 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -100,7 +112,7 @@ final class EngineProcess {
         var buffer = [UInt8](repeating: 0, count: 8192)
         var message = Data()
         while message.count < 256 * 1024 {
-            try waitFor(reader, event: POLLIN, deadline: deadline)
+            try Self.waitFor(reader, event: POLLIN, deadline: deadline)
             // Foundation read(upToCount:) may wait for the full count on a persistent pipe.
             let count = Darwin.read(reader, &buffer, buffer.count)
             if count < 0 && errno == EINTR { continue }
@@ -115,11 +127,20 @@ final class EngineProcess {
         throw CocoaError(.coderInvalidValue)
     }
 
-    private func waitFor(_ descriptor: Int32, event: Int32, deadline: TimeInterval) throws {
-        var fd = pollfd(fd: descriptor, events: Int16(event), revents: 0)
-        let remaining = Int32((deadline - ProcessInfo.processInfo.systemUptime) * 1000)
-        guard remaining > 0, poll(&fd, 1, remaining) > 0, fd.revents & Int16(event) != 0 else {
-            throw CocoaError(.fileReadUnknown)
+    static func waitFor(
+        _ descriptor: Int32, event: Int32, deadline: TimeInterval,
+        poller: (inout pollfd, Int32) -> Int32 = { Darwin.poll(&$0, 1, $1) }
+    ) throws {
+        while true {
+            let remaining = Int32((deadline - ProcessInfo.processInfo.systemUptime) * 1000)
+            guard remaining > 0 else { throw CocoaError(.fileReadUnknown) }
+            var fd = pollfd(fd: descriptor, events: Int16(event), revents: 0)
+            let result = poller(&fd, remaining)
+            if result < 0, errno == EINTR { continue }
+            guard result > 0, fd.revents & Int16(event) != 0 else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            return
         }
     }
 
