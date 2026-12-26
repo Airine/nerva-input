@@ -205,3 +205,7 @@ If no bridge is configured or available, the app falls back to `MockBaselineAdap
 - LLM calls are manual shortcuts, not automatic per-keystroke calls.
 - The bilingual segmenter is still minimal and phrase-list based.
 - Rewrite Mode returns candidates but does not replace text in a host application yet.
+
+## License
+
+Copyright 2026 Aaron Tian. Nerva Input is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. Bundled dependencies and Rime dictionaries retain their own licenses.
