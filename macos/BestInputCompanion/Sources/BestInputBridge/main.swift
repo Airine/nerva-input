@@ -261,6 +261,16 @@ final class BridgeFocusReader {
 }
 
 enum CommitProtection {
+    static func temporaryItem(_ text: String) throws -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string),
+              item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
+              item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")) else {
+            throw BridgeError.failedToWritePasteboardString
+        }
+        return item
+    }
+
     static func validTarget(expected: pid_t?, current: pid_t?, secure: Bool) -> Bool {
         guard !secure, let expected, expected > 0 else { return false }
         return current == expected
@@ -281,7 +291,7 @@ final class BridgeInserter {
         pasteboard: NSPasteboard = .general,
         pasteboardPropagationDelayNanoseconds: UInt64 = 80_000_000,
         accessibilityVerificationDelayNanoseconds: UInt64 = 120_000_000,
-        restoreDelayNanoseconds: UInt64 = 250_000_000
+        restoreDelayNanoseconds: UInt64 = 500_000_000
     ) {
         self.pasteboard = pasteboard
         self.pasteboardPropagationDelayNanoseconds = pasteboardPropagationDelayNanoseconds
@@ -313,12 +323,15 @@ final class BridgeInserter {
         }
 
         // Capture only for the fallback, and never overwrite a concurrent user copy.
+        // Prepare all types before touching the previous clipboard. Write them
+        // together so observers never see a separate unmarked string update.
+        let item = try CommitProtection.temporaryItem(request.text)
         let before = pasteboard.changeCount
         let previousItems = BridgePasteboardSnapshot.capture(from: pasteboard)
         guard before == pasteboard.changeCount else { throw BridgeError.clipboardChanged }
         guard CFEqual(try verifiedTarget(request), focusedElement) else { throw BridgeError.targetChanged }
         let cleared = pasteboard.clearContents()
-        guard pasteboard.setString(request.text, forType: .string) else {
+        guard pasteboard.writeObjects([item]) else {
             if pasteboard.changeCount == cleared { previousItems.restore(to: pasteboard) }
             throw BridgeError.failedToWritePasteboardString
         }

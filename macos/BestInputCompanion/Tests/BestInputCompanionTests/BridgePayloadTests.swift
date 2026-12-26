@@ -1,7 +1,15 @@
+import AppKit
 import XCTest
 @testable import BestInputBridge
 
 final class BridgePayloadTests: XCTestCase {
+    func testTemporaryPasteItemCarriesBothPrivacyHintsWithoutTouchingTheSystemClipboard() throws {
+        let item = try CommitProtection.temporaryItem("测试 example")
+        XCTAssertEqual(item.string(forType: .string), "测试 example")
+        XCTAssertNotNil(item.data(forType: .init("org.nspasteboard.TransientType")))
+        XCTAssertNotNil(item.data(forType: .init("org.nspasteboard.ConcealedType")))
+    }
+
     func testCommitRequestDecodesPIDAndText() throws {
         let data = Data("""
         {"pid":42,"text":"你好 baseline"}

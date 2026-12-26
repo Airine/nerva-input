@@ -775,8 +775,10 @@ def test_commit_bridge_requires_unchanged_target_and_respects_clipboard_ownershi
     assert 'restoreClipboard: true' in main
     assert "Task.sleep(nanoseconds: pasteboardPropagationDelayNanoseconds)" in bridge
     assert "Task.sleep(nanoseconds: accessibilityVerificationDelayNanoseconds)" in bridge
-    assert bridge.index("insertTextWithAccessibility") < bridge.index("pasteboard.setString")
-    assert bridge.index("pasteboard.setString") < bridge.index("sendPasteShortcut()")
+    assert bridge.index("insertTextWithAccessibility") < bridge.index("pasteboard.writeObjects([item])")
+    assert bridge.index("pasteboard.writeObjects([item])") < bridge.index("sendPasteShortcut()")
+    assert "org.nspasteboard.TransientType" in bridge and "org.nspasteboard.ConcealedType" in bridge
+    assert "restoreDelayNanoseconds: UInt64 = 500_000_000" in bridge
     assert "focusedFrame: snapshot?.focusedFrame ?? null" in main
     assert "commit target" not in main
     assert "textLength: text.length" not in main
