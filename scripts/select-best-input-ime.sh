@@ -2,6 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ $# != 1 || "$1" != --select ]]; then
+  echo "Pass --select to explicitly switch input sources." >&2
+  exit 64
+fi
 BEST_INPUT_MODE_ID="com.bestinput.inputmethod.bestinput.BestInput"
 
 "$ROOT_DIR/scripts/diagnose-best-input-ime.sh" >/dev/null

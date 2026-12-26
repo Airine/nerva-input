@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROBE_SELECT=0
-if [[ "${1:-}" == "--probe-select" ]]; then
-  PROBE_SELECT=1
+if [[ $# != 0 ]]; then
+  echo "Diagnostics are read-only. Use select-best-input-ime.sh --select to switch explicitly." >&2
+  exit 64
 fi
 
-BEST_INPUT_IME_PROBE_SELECT="$PROBE_SELECT" swift - <<'SWIFT'
+if launchctl print "gui/$(id -u)/com.bestinput.companion.flowbar" >/dev/null 2>&1; then
+  echo "flowAgentLoaded=true"
+else
+  echo "flowAgentLoaded=false"
+fi
+
+swift - <<'SWIFT'
 import Carbon
 import Foundation
 
@@ -97,28 +103,6 @@ print("visibleTisEnabled=\(boolProperty(source, kTISPropertyInputSourceIsEnabled
 print("visibleTisSelectable=\(boolProperty(source, kTISPropertyInputSourceIsSelectCapable).map(String.init) ?? "nil")")
 print("visibleTisSelected=\(boolProperty(source, kTISPropertyInputSourceIsSelected).map(String.init) ?? "nil")")
 
-guard ProcessInfo.processInfo.environment["BEST_INPUT_IME_PROBE_SELECT"] == "1" else {
-    exit(0)
-}
-
-let previous = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
-let previousID = stringProperty(previous, kTISPropertyInputSourceID) ?? "unknown"
-let selectStatus = TISSelectInputSource(source)
-let selected = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
-let selectedID = stringProperty(selected, kTISPropertyInputSourceID) ?? "unknown"
-let restoreStatus = TISSelectInputSource(previous)
-let restored = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
-let restoredID = stringProperty(restored, kTISPropertyInputSourceID) ?? "unknown"
-
-print("probePrevious=\(previousID)")
-print("probeSelectStatus=\(selectStatus)")
-print("probeSelected=\(selectedID)")
-print("probeRestoreStatus=\(restoreStatus)")
-print("probeRestored=\(restoredID)")
-
-if selectStatus != noErr || selectedID != visibleInputModeID {
-    exit(3)
-}
 SWIFT
 
 APP_PATH="$HOME/Library/Input Methods/BestInputIME.app"
@@ -128,7 +112,7 @@ if [[ -f "$INFO_PLIST" ]]; then
   CONNECTION_NAME="$(/usr/libexec/PlistBuddy -c 'Print :InputMethodConnectionName' "$INFO_PLIST" 2>/dev/null || true)"
 fi
 
-ENTITLEMENTS="$(codesign -d --entitlements :- "$APP_PATH" 2>/dev/null || true)"
+ENTITLEMENTS="$(codesign -d --entitlements - "$APP_PATH" 2>/dev/null || true)"
 if [[ -n "$CONNECTION_NAME" && "$ENTITLEMENTS" == *"$CONNECTION_NAME"* ]]; then
   echo "machRegisterEntitlementContainsConnection=true"
 else
