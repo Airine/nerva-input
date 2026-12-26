@@ -148,35 +148,47 @@ void configure_traits(
   traits.log_dir = "";
 }
 
-std::vector<std::string> collect_candidates(RimeApi* api, RimeSessionId session, int limit) {
+void append_commit(RimeApi* api, RimeSessionId session, std::string& prefix) {
+  RimeCommit commit{};
+  RIME_STRUCT_INIT(RimeCommit, commit);
+  if (api->get_commit(session, &commit)) {
+    if (commit.text) {
+      prefix.append(commit.text);
+    }
+    api->free_commit(&commit);
+  }
+}
+
+std::vector<std::string> collect_candidates(
+    RimeApi* api, RimeSessionId session, int limit, std::string prefix) {
+  // A punctuation key can commit the first clause before the next menu appears.
+  append_commit(api, session, prefix);
   std::vector<std::string> candidates;
-  RimeContext context;
-  std::memset(&context, 0, sizeof(context));
+  RimeContext context{};
   RIME_STRUCT_INIT(RimeContext, context);
   if (api->get_context(session, &context)) {
     for (int i = 0; i < context.menu.num_candidates && static_cast<int>(candidates.size()) < limit; ++i) {
       if (context.menu.candidates[i].text) {
-        candidates.emplace_back(context.menu.candidates[i].text);
+        candidates.emplace_back(prefix + context.menu.candidates[i].text);
       }
     }
     api->free_context(&context);
   }
 
-  if (!candidates.empty() || !RIME_API_AVAILABLE(api, candidate_list_begin)) {
-    return candidates;
-  }
-
-  RimeCandidateListIterator iterator;
-  std::memset(&iterator, 0, sizeof(iterator));
-  if (!api->candidate_list_begin(session, &iterator)) {
-    return candidates;
-  }
-  do {
-    if (iterator.candidate.text) {
-      candidates.emplace_back(iterator.candidate.text);
+  if (candidates.empty() && RIME_API_AVAILABLE(api, candidate_list_begin)) {
+    RimeCandidateListIterator iterator{};
+    if (api->candidate_list_begin(session, &iterator)) {
+      while (static_cast<int>(candidates.size()) < limit && api->candidate_list_next(&iterator)) {
+        if (iterator.candidate.text) {
+          candidates.emplace_back(prefix + iterator.candidate.text);
+        }
+      }
+      api->candidate_list_end(&iterator);
     }
-  } while (static_cast<int>(candidates.size()) < limit && api->candidate_list_next(&iterator));
-  api->candidate_list_end(&iterator);
+  }
+  if (candidates.empty() && !prefix.empty()) {
+    candidates.push_back(prefix);
+  }
   return candidates;
 }
 
@@ -193,6 +205,13 @@ int run_bridge(int argc, char** argv) {
       std::cerr << "invalid bridge input\n";
       return 64;
     }
+  }
+  // This bridge accepts printable ASCII pinyin. Keep braces and other literal
+  // text intact rather than passing it through the schema's hotkey machinery.
+  if (input.find_first_of("{}") != std::string::npos ||
+      std::any_of(input.begin(), input.end(), [](unsigned char ch) { return ch < 32 || ch > 126; })) {
+    print_candidates({input});
+    return 0;
   }
   std::string schema_id = argc >= 3 ? argv[2] : env_or_empty("BEST_INPUT_METHOD_RIME_SCHEMA");
   if (schema_id.empty()) {
@@ -244,14 +263,28 @@ int run_bridge(int argc, char** argv) {
     api->set_option(session, "ascii_mode", False);
   }
 
-  if (!api->simulate_key_sequence(session, input.c_str())) {
-    api->destroy_session(session);
-    api->finalize();
-    std::cerr << "Rime rejected the input.\n";
-    return 68;
+  std::string prefix;
+  for (char ch : input) {
+    if (std::strchr(",.?!;:", ch)) {
+      // In some schemas '.' pages the menu. Text punctuation must instead
+      // commit the current selection and keep the original literal mark.
+      api->commit_composition(session);
+      append_commit(api, session, prefix);
+      prefix.push_back(ch);
+      continue;
+    }
+    if (!api->process_key(session, static_cast<unsigned char>(ch), 0)) {
+      // No client is available here to accept an unhandled keystroke. Preserve
+      // the entire literal input instead of returning a truncated candidate.
+      print_candidates({input});
+      api->destroy_session(session);
+      api->finalize();
+      return 0;
+    }
+    append_commit(api, session, prefix);
   }
 
-  print_candidates(collect_candidates(api, session, max_candidates()));
+  print_candidates(collect_candidates(api, session, max_candidates(), prefix));
 
   api->destroy_session(session);
   api->finalize();
