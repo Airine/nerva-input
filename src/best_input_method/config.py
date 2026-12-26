@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
 import tomllib
 
@@ -18,8 +19,9 @@ CONFIG_ENV_MAP = {
     ("deepseek", "timeout_seconds"): "DEEPSEEK_TIMEOUT_SECONDS",
     ("baseline", "type"): "BEST_INPUT_METHOD_BASELINE",
     ("baseline", "rime_command"): "BEST_INPUT_METHOD_RIME_COMMAND",
-    ("baseline", "rime_shared_data_dir"): "BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR",
     ("baseline", "rime_schema"): "BEST_INPUT_METHOD_RIME_SCHEMA",
+    ("baseline", "rime_shared_data_dir"): "BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR",
+    ("baseline", "rime_user_data_dir"): "BEST_INPUT_METHOD_RIME_USER_DATA_DIR",
     ("tmux", "send"): "BEST_INPUT_METHOD_TMUX_SEND",
     ("tmux", "enter"): "BEST_INPUT_METHOD_TMUX_ENTER",
     ("service", "host"): "BEST_INPUT_METHOD_SERVICE_HOST",
@@ -37,9 +39,11 @@ timeout_seconds = 10
 
 [baseline]
 type = "rime"
+# type = "mock"
 # rime_command = "/absolute/path/to/best-input-rime-bridge"
-# rime_shared_data_dir = "/absolute/path/to/rime-data"
 # rime_schema = "luna_pinyin_simp"
+# rime_shared_data_dir = "/absolute/path/to/rime-data"
+# rime_user_data_dir = "/absolute/path/to/user-data"
 
 [tmux]
 send = true
@@ -54,7 +58,7 @@ port = 8765
 DEFAULT_ENV = """# Secrets and local overrides for Best Input Method.
 # Values here are loaded before ~/.bim/config.toml and after real shell env.
 
-# DEEPSEEK_API_KEY=sk-...
+# DEEPSEEK_API_KEY=
 # DEEPSEEK_BASE_URL=https://api.deepseek.com
 # DEEPSEEK_MODEL=deepseek-v4-flash
 
@@ -77,22 +81,38 @@ def env_path() -> Path:
 
 
 def load_app_environment() -> None:
-    _load_env_file(env_path())
-    _load_toml_config(config_path())
+    try:
+        _load_env_file(env_path())
+        _load_toml_config(config_path())
+    except (tomllib.TOMLDecodeError, UnicodeError, ValueError) as error:
+        raise ValueError(
+            "Invalid BIM configuration. Check config.toml and env with 'bim config'."
+        ) from error
 
 
 def init_app_home(overwrite: bool = False) -> tuple[Path, Path]:
     home = app_home()
-    home.mkdir(parents=True, exist_ok=True)
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
     config = home / CONFIG_FILE_NAME
     env = home / ENV_FILE_NAME
 
-    if overwrite or not config.exists():
-        config.write_text(DEFAULT_CONFIG, encoding="utf-8")
-
-    if overwrite or not env.exists():
-        env.write_text(DEFAULT_ENV, encoding="utf-8")
-        env.chmod(0o600)
+    for path, template in ((config, DEFAULT_CONFIG), (env, DEFAULT_ENV)):
+        if path.is_symlink():
+            raise ValueError(f"Refusing to initialize a symlink: {path.name}")
+        if not overwrite and path.exists():
+            continue
+        # mkstemp creates mode 0600 before any content is written. Replace a
+        # file only with --force, never truncate a file the user just created.
+        fd, name = tempfile.mkstemp(dir=home, prefix=f".{path.name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(template)
+            if overwrite:
+                os.replace(name, path)
+            else:
+                os.link(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)
 
     return config, env
 
@@ -106,7 +126,8 @@ def _load_env_file(path: Path) -> None:
         if key_value is None:
             continue
         key, value = key_value
-        os.environ.setdefault(key, value)
+        if key in CONFIG_ENV_MAP.values() or key.startswith("BEST_INPUT_METHOD_RIME_"):
+            os.environ.setdefault(key, value)
 
 
 def _parse_env_line(line: str) -> tuple[str, str] | None:
@@ -135,6 +156,8 @@ def _load_toml_config(path: Path) -> None:
         value = _nested_value(payload, config_key)
         if value is None:
             continue
+        if not isinstance(value, (str, int, float, bool)):
+            raise ValueError("Invalid config field " + ".".join(config_key))
         os.environ.setdefault(env_key, _env_value(value))
 
 

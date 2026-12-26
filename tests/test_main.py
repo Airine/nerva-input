@@ -63,7 +63,7 @@ def test_serve_command_reads_host_and_port_from_bim_config(
     (home / "config.toml").write_text(
         """
         [service]
-        host = "0.0.0.0"
+        host = "localhost"
         port = 9999
         """,
         encoding="utf-8",
@@ -76,4 +76,4 @@ def test_serve_command_reads_host_and_port_from_bim_config(
 
     output = capsys.readouterr().out
     assert exit_code == 0
-    assert "0.0.0.0:9999" in output
+    assert "localhost:9999" in output
