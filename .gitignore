@@ -20,3 +20,21 @@ macos/**/.build/
 wrangler.toml.local
 node_modules/
 .DS_Store
+# Local release inputs, temporary data and generated distribution artifacts
+*.p12
+*.pfx
+*.keychain-db
+*.pem
+*.dmg
+*.whl
+*.app/
+*.notary.json
+*.mobileprovision
+*.provisionprofile
+*.jwk
+.dev.vars.*
+!.dev.vars.example
+.wrangler*/
+wrangler.*.local
+.bim/
+.rime-data-tmp*/
