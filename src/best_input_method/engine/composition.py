@@ -5,6 +5,7 @@ from time import perf_counter
 from best_input_method.baseline import BaselineAdapter, RimeUnavailable
 from best_input_method.core.models import Candidate, Span, SpanKind
 from best_input_method.lexicon import EnglishLexicon
+from best_input_method.lexicon.english import SENTENCE_MARKS
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ class CompositionEngine:
             if self.lexicon.contains_joined_phrase(compact_raw):
                 return [self._fallback_candidate(raw)]
             try:
-                return self.baseline.decode_pinyin(compact_raw).candidates or [
+                return self._decode_pinyin(compact_raw) or [
                     self._fallback_candidate(raw)
                 ]
             except RimeUnavailable:
@@ -90,6 +91,23 @@ class CompositionEngine:
                 score_parts=score_parts,
                 source="local",
             )
+        ]
+
+    def _decode_pinyin(self, raw: str) -> list[Candidate]:
+        # A trailing stop is literal text even if the active schema uses it
+        # to page a menu. Keep its original width and compact-input offsets.
+        stem = raw.rstrip(SENTENCE_MARKS)
+        if not stem:
+            return [self._fallback_candidate(raw)]
+        candidates = self.baseline.decode_pinyin(stem).candidates
+        if stem == raw:
+            return candidates
+        suffix = raw[len(stem):]
+        mark = Span(raw=suffix, start=len(stem), end=len(raw), kind=SpanKind.UNKNOWN,
+                    candidates=[suffix], protected=True)
+        return [
+            candidate.model_copy(update={"text": candidate.text + suffix, "spans": [*candidate.spans, mark]})
+            for candidate in candidates
         ]
 
     def _append_english_match(
@@ -142,7 +160,7 @@ class CompositionEngine:
             return
 
         try:
-            baseline_candidates = self.baseline.decode_pinyin(raw).candidates
+            baseline_candidates = self._decode_pinyin(raw)
         except Exception:
             baseline_candidates = []
         candidate = (

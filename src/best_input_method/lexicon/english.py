@@ -1,6 +1,8 @@
 from best_input_method.core.models import Span, SpanKind
 
 
+SENTENCE_MARKS = ",.?!;:，。？！；：、…"
+
 _PINYIN_SYLLABLES = frozenset(
     {
         "a",
@@ -468,7 +470,7 @@ class EnglishLexicon:
 
     def find_matches(self, raw: str) -> list[Span]:
         tokens = self._tokens(raw)
-        token_texts = [token[0].lower() for token in tokens]
+        token_texts = [token[0].rstrip(SENTENCE_MARKS).lower() for token in tokens]
         all_matches: list[Span] = []
         for phrase in self.phrases:
             phrase_tokens = phrase.lower().split()
@@ -510,8 +512,11 @@ class EnglishLexicon:
     ) -> list[Span]:
         matches: list[Span] = []
         for token, start, end in tokens:
-            literal = any(mark in token for mark in ("@", "/", "_", ".", "-", "+", ":"))
-            if not literal and (len(tokens) < 2 or not self._looks_like_unknown_english(token)):
+            word = token.rstrip(SENTENCE_MARKS)
+            # A terminal period belongs to the sentence. Preserve internal dots
+            # in URLs/filenames and treat brace-delimited input as literal text.
+            literal = not word or any(mark in word for mark in "@/_.-+:{}")
+            if not literal and ((len(tokens) < 2 and word == token) or not self._looks_like_unknown_english(word)):
                 continue
             matches.append(
                 Span(

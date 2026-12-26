@@ -37,3 +37,22 @@ def test_transient_rime_failure_keeps_raw_then_recovers():
     assert engine.decode("ni")[0].text == "ni"
     assert engine.decode("nihao")[0].text == "你好"
     assert engine.decode("ni API wozaixie")[0].text == "ni API 我在写"
+
+
+def test_terminal_marks_keep_candidates_offsets_and_english_literals():
+    class PlainSyllables(MockBaselineAdapter):
+        def decode_pinyin(self, raw):
+            assert raw == "nihao"
+            return super().decode_pinyin(raw)
+
+    engine = CompositionEngine(PlainSyllables(), EnglishLexicon.default())
+    for mark in (",", ".", "?", "!", ";", "。", "？！", "..."):
+        first = engine.decode("nihao" + mark)[0]
+        assert first.text == "你好" + mark
+        suffix = first.spans[-1]
+        assert (suffix.raw, suffix.start, suffix.end) == (mark, 5, 5 + len(mark))
+        assert suffix.protected
+    assert engine.decode("nihao. code review")[0].text == "你好. code review"
+    assert engine.decode("nihao Code Review!")[0].text == "你好 Code Review!"
+    for literal in ("example.org", "README.md", "https://example.org/a.b", "wo{BackSpace}", "wo{Return}", "."):
+        assert engine.decode(literal)[0].text == literal
