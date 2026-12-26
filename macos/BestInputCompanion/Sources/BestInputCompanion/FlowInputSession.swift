@@ -49,17 +49,11 @@ final class FlowInputSession {
 
             do {
                 let response = try await engine.decode(raw: rawInput)
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard let self, self.rawVersion == version else { return }
-                    self.onDecode(response.candidates, .online)
-                }
+                guard !Task.isCancelled, let self, self.rawVersion == version else { return }
+                self.onDecode(response.candidates, .online)
             } catch {
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard let self, self.rawVersion == version else { return }
-                    self.onDecode([], .offline)
-                }
+                guard !Task.isCancelled, let self, self.rawVersion == version else { return }
+                self.onDecode([], .offline)
             }
         }
     }
