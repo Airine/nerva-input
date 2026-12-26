@@ -31,7 +31,7 @@
 | 入口 | 用途 |
 | --- | --- |
 | 本分支，基于 `main` | 系统输入源、Swift Flow Bar、本地 Rime。通过签名校验的 XPC 和私有管道通信 |
-| [Electron 桌面线](https://github.com/Airine/nerva-input/tree/codex/electron-next-desktop) | 独立应用、全局快捷键、可选云改写和商业授权，有单独的构建与权限要求 |
+| [独立的 Electron 桌面分支](https://github.com/Airine/nerva-input/tree/codex/electron-next-desktop) | 在远端独立维护，提供全局快捷键、可选云改写和商业授权。请使用该分支的安装包与说明 |
 | [Python 命令行和终端界面](docs/cli.md) | 开发调试、评测，或按需调用 DeepSeek 重排和改写。云功能可能发送输入内容 |
 
 两条产品线各自打包。历史的 Swift 伴随程序和 TUI 分支用于查阅演进过程。早期设计与命令保存在 [docs/plans](docs/plans/README.md)。
