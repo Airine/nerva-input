@@ -6,6 +6,7 @@ import {
   Menu,
   net as electronNet,
   protocol,
+  safeStorage,
   screen,
   shell,
   systemPreferences
@@ -13,8 +14,10 @@ import {
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createPublicKey, verify as verifySignature, type JsonWebKey as NodeJsonWebKey } from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
-import net from "node:net";
+import {
+  checkedSettings, engineRequest, isHTTPS, isTrustedPage, launchEngine, writePrivateFile,
+  type EngineSession
+} from "./runtimeGuard";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -39,24 +42,24 @@ function readPackagedLicenseConfig(): {
           ? payload.entitlementPublicKey.trim()
           : undefined
     };
-  } catch (error) {
-    console.warn("[Nerva Input] packaged license config unavailable", error);
+  } catch {
     return {};
   }
 }
 
 const packagedLicenseConfig = readPackagedLicenseConfig();
-let rendererUrl = process.env.BEST_INPUT_DESKTOP_URL ?? "http://127.0.0.1:3020";
-let engineUrl = process.env.BEST_INPUT_ENGINE_URL ?? "http://127.0.0.1:8765";
-const licenseApiUrl =
-  process.env.NERVA_LICENSE_API_URL ??
-  packagedLicenseConfig.licenseApiUrl ??
-  "https://license.nerva.input";
+let rendererUrl = app.isPackaged ? "" : process.env.BEST_INPUT_DESKTOP_URL ?? "http://127.0.0.1:3020";
+let engineUrl = app.isPackaged ? "" : process.env.BEST_INPUT_ENGINE_URL ?? "http://127.0.0.1:8765";
+let engineSession: EngineSession | undefined;
+let runtimeReady = false;
+let restartAttempts = 0;
+const licenseApiUrl = app.isPackaged
+  ? packagedLicenseConfig.licenseApiUrl ?? ""
+  : process.env.NERVA_LICENSE_API_URL ?? "https://licensing.example.com";
 
 let settingsWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
 let lastFocusSnapshot: BridgeCaptureResponse | null = null;
-let lastExternalFocusSnapshot: BridgeCaptureResponse | null = null;
 let lastFlowPlacement: FlowPlacement = {
   edge: "bottom",
   safeTop: 48,
@@ -65,8 +68,6 @@ let lastFlowPlacement: FlowPlacement = {
   safeLeft: 24
 };
 let overlayLayout: OverlayLayout = "bar";
-let focusPollTimer: ReturnType<typeof setInterval> | null = null;
-let focusPollInFlight = false;
 let flowTapProcess: ChildProcess | null = null;
 let flowTapBuffer = "";
 let flowTapActive = false;
@@ -83,10 +84,9 @@ const appProtocol = "nerva";
 const rendererProtocol = appProtocol;
 const activationDeepLinkPrefix = "nerva://activate";
 const DECODE_TIMEOUT_MS = 6000;
-const entitlementPublicKey =
-  process.env.NERVA_ENTITLEMENT_PUBLIC_KEY ??
-  packagedLicenseConfig.entitlementPublicKey ??
-  "";
+const entitlementPublicKey = app.isPackaged
+  ? packagedLicenseConfig.entitlementPublicKey ?? ""
+  : process.env.NERVA_ENTITLEMENT_PUBLIC_KEY ?? "";
 let staticRendererProtocolRegistered = false;
 const pendingActivationDeepLinks: string[] = [];
 
@@ -307,6 +307,19 @@ function preloadPath() {
 }
 
 function guardRefreshShortcut(window: BrowserWindow) {
+  const contents = window.webContents;
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const preventExternal = (event: Electron.Event, url: string) => {
+    if (!isTrustedPage(url, rendererUrl)) {
+      event.preventDefault();
+      if (isHTTPS(url) && ["github.com", "checkout.stripe.com", "billing.stripe.com"].includes(new URL(url).hostname)) {
+        void shell.openExternal(url);
+      }
+    }
+  };
+  contents.on("will-navigate", preventExternal);
+  contents.on("will-redirect", preventExternal);
+  contents.on("will-attach-webview", (event) => event.preventDefault());
   window.webContents.on("before-input-event", (event, input) => {
     if (input.meta && input.key.toLowerCase() === "r") {
       event.preventDefault();
@@ -319,7 +332,8 @@ function resourcePath(...segments: string[]) {
 }
 
 function packagedBimHome() {
-  return process.env.BIM_HOME ?? path.join(app.getPath("home"), ".bim");
+  if (!app.isPackaged && process.env.BIM_HOME) return process.env.BIM_HOME;
+  return path.join(app.getPath("home"), ".bim");
 }
 
 function deepSeekEnvPath() {
@@ -354,21 +368,15 @@ function readDeepSeekEnvValues() {
 }
 
 function previewSecret(value: string | undefined) {
-  if (!value) {
-    return "";
-  }
-  if (value.length <= 10) {
-    return "已配置";
-  }
-  return `${value.slice(0, 4)}...${value.slice(-4)}`;
+  return value ? "已配置" : "";
 }
 
 function readDeepSeekConfig() {
   const values = readDeepSeekEnvValues();
-  const apiKey = process.env.DEEPSEEK_API_KEY || values.get("DEEPSEEK_API_KEY") || "";
+  const apiKey = (!app.isPackaged && process.env.DEEPSEEK_API_KEY) || values.get("DEEPSEEK_API_KEY") || "";
   const baseUrl =
-    process.env.DEEPSEEK_BASE_URL || values.get("DEEPSEEK_BASE_URL") || "https://api.deepseek.com";
-  const model = process.env.DEEPSEEK_MODEL || values.get("DEEPSEEK_MODEL") || "deepseek-v4-flash";
+    (!app.isPackaged && process.env.DEEPSEEK_BASE_URL) || values.get("DEEPSEEK_BASE_URL") || "https://api.deepseek.com";
+  const model = (!app.isPackaged && process.env.DEEPSEEK_MODEL) || values.get("DEEPSEEK_MODEL") || "deepseek-v4-flash";
 
   return {
     apiKeyConfigured: Boolean(apiKey),
@@ -403,13 +411,8 @@ function writeDeepSeekConfig(input: DeepSeekConfigInput) {
     }
   }
 
-  const managedLines = Object.entries(nextValues).map(([key, value]) => `${key}=${value}`);
-  fs.writeFileSync(
-    envFile,
-    [...preserved.filter(Boolean), ...managedLines, ""].join("\n"),
-    { encoding: "utf8", mode: 0o600 }
-  );
-  fs.chmodSync(envFile, 0o600);
+  const managedLines = checkedSettings(nextValues);
+  writePrivateFile(envFile, [...preserved.filter(Boolean), ...managedLines, ""].join("\n"));
 
   return {
     ...readDeepSeekConfig(),
@@ -429,58 +432,36 @@ function licenseKeyFallbackPath() {
   return path.join(packagedBimHome(), "license-key");
 }
 
-function execFileText(command: string, args: string[], input?: string) {
-  return new Promise<string>((resolve, reject) => {
-    const child = execFile(command, args, { timeout: 4000 }, (error, stdout, stderr) => {
-      if (error) {
-        reject(new Error(stderr.trim() || error.message));
-        return;
-      }
-      resolve(stdout.trim());
-    });
-    if (input !== undefined) {
-      child.stdin?.end(input);
-    }
-  });
+function encryptedSecretPath(service: string) {
+  const file = service === "Nerva Input License Key" ? "license-key.enc" : "machine-id.enc";
+  return path.join(packagedBimHome(), file);
 }
 
 async function readKeychainSecret(service: string) {
-  try {
-    return await execFileText("/usr/bin/security", [
-      "find-generic-password",
-      "-a",
-      appBundleId,
-      "-s",
-      service,
-      "-w"
-    ]);
-  } catch {
-    return null;
+  const file = encryptedSecretPath(service);
+  if (fs.existsSync(file)) {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("keychain_unavailable");
+    try {
+      return safeStorage.decryptString(fs.readFileSync(file));
+    } catch {
+      throw new Error("keychain_unavailable");
+    }
   }
+  // Read historical Keychain entries without passing new secrets on the command line.
+  const legacy = await new Promise<string | null>((resolve) => {
+    execFile("/usr/bin/security", ["find-generic-password", "-a", appBundleId, "-s", service, "-w"],
+      { timeout: 4000 }, (error, stdout) => resolve(error ? null : stdout.trim()));
+  });
+  if (legacy) await writeKeychainSecret(service, legacy);
+  return legacy;
 }
 
 async function writeKeychainSecret(service: string, value: string) {
   try {
-    await execFileText("/usr/bin/security", [
-      "delete-generic-password",
-      "-a",
-      appBundleId,
-      "-s",
-      service
-    ]).catch(() => "");
-    await execFileText("/usr/bin/security", [
-      "add-generic-password",
-      "-a",
-      appBundleId,
-      "-s",
-      service,
-      "-w",
-      value,
-      "-U"
-    ]);
+    if (!safeStorage.isEncryptionAvailable()) return false;
+    writePrivateFile(encryptedSecretPath(service), safeStorage.encryptString(value));
     return true;
-  } catch (error) {
-    console.warn(`${logPrefix} keychain write failed`, { service, error });
+  } catch {
     return false;
   }
 }
@@ -494,12 +475,6 @@ function readJsonFile<T>(filePath: string): T | null {
   } catch {
     return null;
   }
-}
-
-function writePrivateFile(filePath: string, content: string) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(filePath, content, { encoding: "utf8", mode: 0o600 });
-  fs.chmodSync(filePath, 0o600);
 }
 
 async function getOrCreateMachineId() {
@@ -527,21 +502,20 @@ async function readStoredLicenseKey() {
   if (fromKeychain) {
     return fromKeychain;
   }
-  try {
-    if (fs.existsSync(licenseKeyFallbackPath())) {
-      return fs.readFileSync(licenseKeyFallbackPath(), "utf8").trim();
-    }
-  } catch {
-    return null;
-  }
-  return null;
+  const legacyFile = licenseKeyFallbackPath();
+  if (!fs.existsSync(legacyFile)) return null;
+  const value = fs.readFileSync(legacyFile, "utf8").trim();
+  if (!value) return null;
+  await writeStoredLicenseKey(value);
+  return value;
 }
 
 async function writeStoredLicenseKey(value: string) {
-  if (await writeKeychainSecret("Nerva Input License Key", value)) {
-    return;
+  if (!(await writeKeychainSecret("Nerva Input License Key", value))) {
+    throw new Error("keychain_unavailable");
   }
-  writePrivateFile(licenseKeyFallbackPath(), `${value}\n`);
+  // Only retire the legacy plaintext file after the encrypted write has succeeded.
+  fs.rmSync(licenseKeyFallbackPath(), { force: true });
 }
 
 function readLicenseState(): LicenseLocalState {
@@ -631,10 +605,12 @@ function verifySignedEntitlement(
   if (!entitlement.payload.activated_at || Date.parse(entitlement.payload.activated_at) <= 0) {
     return false;
   }
-  if (!entitlement.payload.check_after || Date.parse(entitlement.payload.check_after) <= 0) {
+  if (!entitlement.payload.check_after || !Number.isFinite(Date.parse(entitlement.payload.check_after)) ||
+      Date.parse(entitlement.payload.check_after) <= 0) {
     return false;
   }
-  if (!entitlement.payload.grace_until || Date.parse(entitlement.payload.grace_until) <= 0) {
+  if (!entitlement.payload.grace_until || !Number.isFinite(Date.parse(entitlement.payload.grace_until)) ||
+      Date.parse(entitlement.payload.grace_until) <= 0) {
     return false;
   }
 
@@ -649,8 +625,8 @@ function verifySignedEntitlement(
       { key: publicKey, dsaEncoding: "ieee-p1363" },
       base64UrlToBuffer(entitlement.signature)
     );
-  } catch (error) {
-    console.warn(`${logPrefix} entitlement verification failed`, error);
+  } catch {
+    console.warn(`${logPrefix} entitlement verification failed`);
     return false;
   }
 }
@@ -729,6 +705,8 @@ async function refreshLicenseIfDue() {
 
 async function postLicenseApi(pathname: string, body: unknown) {
   const response = await fetch(`${licenseApiUrl}${pathname}`, {
+    redirect: "error",
+    signal: AbortSignal.timeout(10_000),
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body)
@@ -736,7 +714,7 @@ async function postLicenseApi(pathname: string, body: unknown) {
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
   if (!response.ok) {
     throw new Error(
-      typeof payload.error === "string" ? payload.error : `license_api_${response.status}`
+      typeof payload.error === "string" && /^[a-z_]{1,64}$/.test(payload.error) ? payload.error : `license_api_${response.status}`
     );
   }
   return payload;
@@ -805,13 +783,14 @@ async function flushUsageEvents() {
       },
       2500
     );
-  } catch (error) {
-    console.warn(`${logPrefix} usage metadata upload failed`, error);
+  } catch {
+    console.warn(`${logPrefix} usage metadata upload failed`);
   }
 }
 
 function stateFromEntitlement(payload: Record<string, unknown>, fallbackSuffix?: string) {
   const entitlement = payload.entitlement as SignedEntitlement | undefined;
+  if (!verifySignedEntitlement(entitlement)) throw new Error("invalid_entitlement");
   const licenseSuffix =
     typeof payload.license_suffix === "string"
       ? payload.license_suffix
@@ -840,26 +819,28 @@ function publicLicenseStatus() {
 
 async function activateLicense(input: LicenseActivationInput) {
   const licenseKey = input.licenseKey?.trim() ?? "";
-  if (!licenseKey) {
-    return writeLicenseState({ status: "needs_activation", error: "empty_license_key" });
+  if (!licenseKey || licenseKey.length > 512 || /[\r\n\0]/.test(licenseKey)) {
+    return { ...normalizeLicenseState(readLicenseState()), error: "invalid_license_key" };
   }
   const machineId = await getOrCreateMachineId();
   const payload = await postLicenseApi("/v1/licenses/activate", {
     license_key: licenseKey,
     machine_id: machineId
   });
+  if (!verifySignedEntitlement(payload.entitlement as SignedEntitlement | undefined)) {
+    throw new Error("invalid_entitlement");
+  }
   await writeStoredLicenseKey(licenseKey);
   return stateFromEntitlement(payload, licenseKey.slice(-6).toUpperCase());
 }
 
 async function refreshLicense() {
   const current = readLicenseState();
-  const licenseKey = await readStoredLicenseKey();
-  if (!licenseKey) {
-    return writeLicenseState({ ...current, status: "needs_activation", error: "missing_license_key" });
-  }
-
   try {
+    const licenseKey = await readStoredLicenseKey();
+    if (!licenseKey) {
+      return writeLicenseState({ ...current, status: "needs_activation", error: "missing_license_key" });
+    }
     const machineId = await getOrCreateMachineId();
     const payload = await postLicenseApi("/v1/licenses/check", {
       license_key: licenseKey,
@@ -867,7 +848,8 @@ async function refreshLicense() {
     });
     return stateFromEntitlement(payload, current.license_suffix ?? undefined);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "license_check_failed";
+    const message = error instanceof Error && /^[a-z_]{1,64}$/.test(error.message)
+      ? error.message : "license_check_failed";
     const nextStatus: LicenseStatus =
       message === "revoked" ? "revoked" : message === "expired" ? "expired" : "error";
     const state = normalizeLicenseState(
@@ -883,7 +865,7 @@ async function openBillingCheckout() {
     success_url: "https://nerva.input/checkout/success",
     cancel_url: "https://nerva.input/pricing"
   });
-  if (typeof payload.url === "string") {
+  if (isHTTPS(payload.url)) {
     await shell.openExternal(payload.url);
     return { ok: true, url: payload.url };
   }
@@ -901,7 +883,7 @@ async function openBillingPortal() {
     machine_id: machineId,
     return_url: "https://nerva.input/settings"
   });
-  if (typeof payload.url === "string") {
+  if (isHTTPS(payload.url)) {
     await shell.openExternal(payload.url);
     return { ok: true, url: payload.url };
   }
@@ -950,7 +932,7 @@ async function handleActivationDeepLink(value: string) {
   if (!licenseKey) {
     return { ok: false, error: "invalid_activation_link" };
   }
-  if (!app.isReady()) {
+  if (!runtimeReady) {
     pendingActivationDeepLinks.push(value);
     return { ok: true, queued: true };
   }
@@ -961,7 +943,7 @@ async function handleActivationDeepLink(value: string) {
     settingsWindow?.webContents.send("best-input:license-status-updated", publicLicenseStatus());
     return { ok: state.status === "active", state };
   } catch (error) {
-    console.error(`${logPrefix} activation deep link failed`, error);
+    console.error(`${logPrefix} activation deep link failed`);
     focusSettingsWindow();
     return {
       ok: false,
@@ -978,7 +960,7 @@ async function drainActivationDeepLinks() {
 }
 
 async function ensureFlowEntitled() {
-  if (process.env.NERVA_LICENSE_BYPASS === "1") {
+  if (!app.isPackaged && process.env.NERVA_LICENSE_BYPASS === "1") {
     return true;
   }
 
@@ -991,8 +973,8 @@ async function ensureFlowEntitled() {
     createOverlayWindow();
   }
   overlayLayout = "bar";
-  lastFlowPlacement = flowPlacementForFocusSnapshot(lastExternalFocusSnapshot);
-  overlayWindow?.setBounds(overlayBoundsForPlacement(lastExternalFocusSnapshot, overlayLayout));
+  lastFlowPlacement = flowPlacementForFocusSnapshot(lastFocusSnapshot);
+  overlayWindow?.setBounds(overlayBoundsForPlacement(lastFocusSnapshot, overlayLayout));
   resetOverlayRenderer();
   overlayWindow?.showInactive();
   overlayWindow?.webContents.send("best-input:focus-placement", lastFlowPlacement);
@@ -1002,9 +984,8 @@ async function ensureFlowEntitled() {
 
 function trackChildProcess(child: ChildProcess) {
   childProcesses.add(child);
-  child.on("exit", () => {
-    childProcesses.delete(child);
-  });
+  child.once("close", () => childProcesses.delete(child));
+  child.on("error", () => childProcesses.delete(child));
   return child;
 }
 
@@ -1017,57 +998,6 @@ function stopChildProcesses() {
 
 function resetOverlayRenderer() {
   overlayWindow?.webContents.send("best-input:flow-reset");
-}
-
-function freePort() {
-  return new Promise<number>((resolve, reject) => {
-    const server = net.createServer();
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : null;
-      server.close(() => {
-        if (port) {
-          resolve(port);
-        } else {
-          reject(new Error("Unable to allocate localhost port"));
-        }
-      });
-    });
-  });
-}
-
-function waitForHttp(url: string, timeoutMs = 10_000) {
-  const startedAt = Date.now();
-
-  return new Promise<void>((resolve, reject) => {
-    const poll = () => {
-      const request = http.get(url, (response) => {
-        response.resume();
-        if ((response.statusCode ?? 500) < 500) {
-          resolve();
-          return;
-        }
-        retry();
-      });
-
-      request.on("error", retry);
-      request.setTimeout(1000, () => {
-        request.destroy();
-        retry();
-      });
-    };
-
-    const retry = () => {
-      if (Date.now() - startedAt > timeoutMs) {
-        reject(new Error(`Timed out waiting for ${url}`));
-        return;
-      }
-      setTimeout(poll, 150);
-    };
-
-    poll();
-  });
 }
 
 function rendererResourceRoot() {
@@ -1085,7 +1015,10 @@ function resolveStaticRendererFile(requestUrl: string) {
     return null;
   }
 
-  const decodedPathname = decodeURIComponent(url.pathname);
+  let decodedPathname: string;
+  try {
+    decodedPathname = decodeURIComponent(url.pathname);
+  } catch { return null; }
   const relativePath = decodedPathname === "/" ? "index.html" : decodedPathname.slice(1);
   const normalizedPath = path.normalize(relativePath);
   if (normalizedPath.startsWith("..") || path.isAbsolute(normalizedPath)) {
@@ -1131,7 +1064,8 @@ async function fetchJsonWithTimeout(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
+    const options = engineRequest(url, init, engineSession);
+    const response = await fetch(url, { ...options, signal: controller.signal });
     if (!response.ok) {
       throw new Error(`Engine returned ${response.status}`);
     }
@@ -1156,7 +1090,7 @@ function decodeFallbackCandidate(raw: string) {
 }
 
 async function proxyDecodeInput(raw: string) {
-  if (typeof raw !== "string") {
+  if (typeof raw !== "string" || !raw.trim() || Array.from(raw).length > 2048) {
     return { status: "bad_request", offline: true };
   }
 
@@ -1224,7 +1158,7 @@ async function proxyDecodeInput(raw: string) {
       latency_ms: Date.now() - startedAt,
       error_code: "engine_offline"
     });
-    return { status: "offline", offline: true };
+    return { status: "offline", offline: true, degraded: true, candidates: [decodeFallbackCandidate(raw)] };
   }
 }
 
@@ -1288,8 +1222,8 @@ async function proxyCloudRewriteText(text: string) {
       },
       offline: false
     };
-  } catch (error) {
-    console.warn(`${logPrefix} cloud rewrite proxy failed; falling back to local rewrite`, error);
+  } catch {
+    console.warn(`${logPrefix} cloud rewrite proxy failed. Using local rewrite.`);
     enqueueUsageEvent({
       type: "cloud_rewrite_error",
       status: 0,
@@ -1335,6 +1269,9 @@ async function proxyLocalRewriteText(text: string) {
 }
 
 async function proxyRewriteText(text: string) {
+  if (typeof text !== "string" || !text.trim() || Array.from(text).length > 8192) {
+    return { status: "bad_request", offline: true };
+  }
   if (typeof text !== "string") {
     return { status: "bad_request", offline: true };
   }
@@ -1347,47 +1284,45 @@ async function proxyRewriteText(text: string) {
 }
 
 async function startPackagedEngine() {
-  const enginePath = resourcePath("bin", "best-input-engine");
-  if (!fs.existsSync(enginePath)) {
-    throw new Error(`Packaged engine not found at ${enginePath}`);
-  }
-
-  const port = await freePort();
-  console.log(`${logPrefix} starting packaged engine`, { enginePath, port });
-  const child = trackChildProcess(
-    spawn(enginePath, ["--host", "127.0.0.1", "--port", String(port)], {
-      env: {
-        ...process.env,
-        BEST_INPUT_METHOD_BASELINE: "rime",
-        BEST_INPUT_METHOD_RIME_COMMAND: resourcePath("bin", "best-input-rime-bridge"),
-        BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR: resourcePath("rime-data"),
-        BEST_INPUT_METHOD_RIME_SCHEMA: "luna_pinyin_simp",
-        BEST_INPUT_METHOD_RIME_DEPLOY: process.env.BEST_INPUT_METHOD_RIME_DEPLOY ?? "1",
-        BIM_HOME: packagedBimHome()
-      },
-      stdio: "ignore"
-    })
+  const session = await launchEngine(
+    resourcePath("bin", "best-input-engine"), app.getPath("home"), packagedBimHome(), trackChildProcess
   );
-
-  child.once("error", (error) => {
-    console.error(`${logPrefix} packaged engine failed:`, error);
+  if (isQuitting || session.child.exitCode !== null || session.child.signalCode !== null) {
+    session.child.kill();
+    throw new Error("Engine unavailable");
+  }
+  engineSession = session;
+  engineUrl = session.origin;
+  session.child.once("exit", () => {
+    if (engineSession !== session) return;
+    engineSession = undefined;
+    engineUrl = "";
+    scheduleEngineRecovery();
   });
+  setTimeout(() => {
+    if (engineSession === session) restartAttempts = 0;
+  }, 30_000).unref();
+}
 
-  const packagedEngineUrl = `http://127.0.0.1:${port}`;
-  await waitForHttp(`${packagedEngineUrl}/health`, 45_000);
-  console.log(`${logPrefix} packaged engine ready`, { pid: child.pid, engineUrl: packagedEngineUrl });
-  return packagedEngineUrl;
+function scheduleEngineRecovery() {
+  if (isQuitting || engineSession || restartAttempts >= 4) return;
+  const delay = 1000 * 2 ** restartAttempts++;
+  setTimeout(() => {
+    if (!isQuitting && !engineSession) {
+      void startPackagedEngine().catch(scheduleEngineRecovery);
+    }
+  }, delay).unref();
 }
 
 async function prepareRuntime() {
-  if (!app.isPackaged || process.env.BEST_INPUT_DESKTOP_URL) {
-    return;
+  if (!app.isPackaged) return;
+  if (!isHTTPS(licenseApiUrl) || !entitlementPublicKey || !entitlementVerificationKey()) {
+    throw new Error("Invalid package configuration");
   }
-
-  engineUrl = await startPackagedEngine();
   registerStaticRendererProtocol();
   rendererUrl = rendererUrlForRoute();
-  console.log(`${logPrefix} packaged runtime ready`, { rendererUrl, engineUrl });
+  // Keep settings and the raw-text fallback available while recovering a failed engine.
+  await startPackagedEngine().catch(scheduleEngineRecovery);
 }
 
 function findRepoRoot(start: string) {
@@ -1403,15 +1338,13 @@ function findRepoRoot(start: string) {
 
 function resolveBridgePath() {
   const envPath = process.env.BEST_INPUT_MACOS_BRIDGE_PATH;
-  if (envPath && fs.existsSync(envPath)) {
+  if (!app.isPackaged && envPath && fs.existsSync(envPath)) {
     return envPath;
   }
 
   if (app.isPackaged) {
     const packagedPath = resourcePath("bin", "BestInputBridge");
-    if (fs.existsSync(packagedPath)) {
-      return packagedPath;
-    }
+    return fs.existsSync(packagedPath) ? packagedPath : null;
   }
 
   const roots = [
@@ -1439,15 +1372,13 @@ function resolveBridgePath() {
 
 function resolveFlowTapPath() {
   const envPath = process.env.BEST_INPUT_FLOW_TAP_PATH;
-  if (envPath && fs.existsSync(envPath)) {
+  if (!app.isPackaged && envPath && fs.existsSync(envPath)) {
     return envPath;
   }
 
   if (app.isPackaged) {
     const packagedPath = resourcePath("bin", "BestInputFlowTap");
-    if (fs.existsSync(packagedPath)) {
-      return packagedPath;
-    }
+    return fs.existsSync(packagedPath) ? packagedPath : null;
   }
 
   const roots = [
@@ -1475,12 +1406,19 @@ function resolveFlowTapPath() {
 
 function handleFlowTapMessage(message: FlowTapMessage) {
   if (message.type === "key") {
-    overlayWindow?.webContents.send("best-input:flow-key", message);
+    if (lastFocusSnapshot?.pid && overlayWindow?.isVisible()) {
+      overlayWindow.webContents.send("best-input:flow-key", message);
+    }
     return;
   }
 
   if (message.type === "status") {
     flowTapActive = message.active;
+    if (message.detail === "target_changed") {
+      lastFocusSnapshot = null;
+      overlayWindow?.hide();
+      resetOverlayRenderer();
+    }
     if (typeof message.inputMonitoringGranted === "boolean") {
       flowTapPermissionGranted = message.inputMonitoringGranted;
     }
@@ -1497,7 +1435,7 @@ function handleFlowTapMessage(message: FlowTapMessage) {
     if (message.error === "input_monitoring_permission_required") {
       flowTapPermissionGranted = false;
     }
-    console.error(`${logPrefix} flow tap error:`, message.error);
+    console.error(`${logPrefix} flow tap error:`);
     settingsWindow?.webContents.send("best-input:runtime-status", runtimeStatus());
     overlayWindow?.webContents.send("best-input:flow-status", {
       type: "status",
@@ -1510,6 +1448,7 @@ function handleFlowTapMessage(message: FlowTapMessage) {
 
 function handleFlowTapOutput(chunk: Buffer) {
   flowTapBuffer += chunk.toString("utf8");
+  if (flowTapBuffer.length > 64 * 1024) { flowTapBuffer = ""; return; }
   const lines = flowTapBuffer.split(/\r?\n/);
   flowTapBuffer = lines.pop() ?? "";
 
@@ -1521,8 +1460,8 @@ function handleFlowTapOutput(chunk: Buffer) {
 
     try {
       handleFlowTapMessage(JSON.parse(trimmed) as FlowTapMessage);
-    } catch (error) {
-      console.error(`${logPrefix} flow tap output parse failed:`, error);
+    } catch {
+      console.error(`${logPrefix} flow tap output parse failed:`);
     }
   }
 }
@@ -1538,15 +1477,21 @@ function startFlowTap() {
     return;
   }
 
-  const child = spawn(flowTapPath, [], { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(flowTapPath, [], {
+    env: { NODE_ENV: "production", HOME: app.getPath("home"), PATH: "/usr/bin:/bin" },
+    stdio: ["pipe", "pipe", "ignore"]
+  });
   flowTapProcess = child;
   flowTapLastError = null;
   childProcesses.add(child);
   child.stdout?.on("data", handleFlowTapOutput);
-  child.stderr?.on("data", (chunk: Buffer) => {
-    const text = chunk.toString("utf8").trim();
-    if (text) {
-      console.error(`${logPrefix} flow tap stderr:`, text);
+  child.stdin?.on("error", () => { flowTapActive = false; });
+  child.on("error", () => {
+    childProcesses.delete(child);
+    if (flowTapProcess === child) {
+      flowTapProcess = null;
+      flowTapActive = false;
+      flowTapLastError = "helper_unavailable";
     }
   });
   child.on("exit", (code, signal) => {
@@ -1569,7 +1514,7 @@ function setFlowTapActive(active: boolean) {
     startFlowTap();
   }
 
-  flowTapProcess?.stdin?.write(`${JSON.stringify({ active })}\n`);
+  flowTapProcess?.stdin?.write(`${JSON.stringify({ active, pid: active ? lastFocusSnapshot?.pid : undefined })}\n`);
 }
 
 function stopFlowTap() {
@@ -1686,28 +1631,26 @@ function runBridge<T>(
     const child = execFile(
       bridgePath,
       [command],
-      { timeout: 4000 },
-      (error, stdout, stderr) => {
+      { timeout: 4000, env: { NODE_ENV: "production", HOME: app.getPath("home"), PATH: "/usr/bin:/bin" } },
+      (error, stdout) => {
         try {
           const payload = parseBridgeOutput<T | BridgeCommandResponse>(stdout);
           if (payload) {
             resolve(payload);
             return;
           }
-        } catch (parseError) {
-          console.error(`${logPrefix} bridge output parse failed:`, parseError);
+        } catch {
+          console.error(`${logPrefix} bridge output parse failed:`);
         }
 
         resolve({
           ok: false,
-          error:
-            error?.message ||
-            stderr.trim() ||
-            "bridge_failed"
+          error: error?.killed ? "bridge_timeout" : "bridge_failed"
         });
       }
     );
 
+    child.stdin?.on("error", () => resolve({ ok: false, error: "bridge_unavailable" }));
     child.stdin?.end(input === undefined ? undefined : JSON.stringify(input));
   });
 }
@@ -1738,37 +1681,11 @@ async function captureFocusSnapshot() {
   const response = await runBridge<BridgeCaptureResponse>("capture");
   updateBridgeAccessibilityStatus(response as BridgeCaptureResponse);
   if (!response.ok) {
-    console.warn(`${logPrefix} focus capture failed:`, response.error);
+    console.warn(`${logPrefix} focus capture failed:`);
     return null;
   }
 
   return response as BridgeCaptureResponse;
-}
-
-async function refreshExternalFocusSnapshot() {
-  if (focusPollInFlight || overlayWindow?.isVisible() || app.isActive()) {
-    return;
-  }
-
-  focusPollInFlight = true;
-  try {
-    const snapshot = await captureFocusSnapshot();
-    if (snapshot?.pid) {
-      lastExternalFocusSnapshot = snapshot;
-    }
-  } finally {
-    focusPollInFlight = false;
-  }
-}
-
-function startFocusPolling() {
-  if (focusPollTimer) {
-    return;
-  }
-
-  focusPollTimer = setInterval(() => {
-    void refreshExternalFocusSnapshot();
-  }, 350);
 }
 
 function createSettingsWindow() {
@@ -1783,6 +1700,7 @@ function createSettingsWindow() {
     webPreferences: {
       preload: preloadPath(),
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false
     }
   });
@@ -1815,6 +1733,7 @@ function createOverlayWindow() {
     webPreferences: {
       preload: preloadPath(),
       contextIsolation: true,
+      sandbox: true,
       nodeIntegration: false
     }
   });
@@ -1837,29 +1756,36 @@ async function toggleOverlay() {
     return;
   }
 
-  if (!(await ensureFlowEntitled())) {
-    return;
-  }
-
   if (overlayWindow.isVisible()) {
     setFlowTapActive(false);
     overlayWindow.hide();
     lastFocusSnapshot = null;
+    resetOverlayRenderer();
     return;
   }
 
-  lastFocusSnapshot = lastExternalFocusSnapshot;
-  if (!lastFocusSnapshot) {
-    lastFocusSnapshot = await captureFocusSnapshot();
-  }
+  if (!(await ensureFlowEntitled())) return;
+
+  // Capture once at invocation. Never reuse a stale PID from a background poll.
+  lastFocusSnapshot = await captureFocusSnapshot();
+  if (lastFocusSnapshot?.pid === process.pid) lastFocusSnapshot = null;
 
   overlayLayout = "bar";
   lastFlowPlacement = flowPlacementForFocusSnapshot(lastFocusSnapshot);
   overlayWindow.setBounds(overlayBoundsForPlacement(lastFocusSnapshot, overlayLayout));
   resetOverlayRenderer();
-  setFlowTapActive(true);
   overlayWindow.showInactive();
   overlayWindow.webContents.send("best-input:focus-placement", lastFlowPlacement);
+  if (!lastFocusSnapshot?.pid || lastFocusSnapshot.error || !flowTapPermissionGranted) {
+    overlayWindow.webContents.send("best-input:flow-status", {
+      active: false,
+      inputMonitoringGranted: flowTapPermissionGranted,
+      detail: lastFocusSnapshot?.error ?? (!lastFocusSnapshot?.pid
+        ? "target_unavailable" : "input_monitoring_permission_required")
+    });
+    return;
+  }
+  setFlowTapActive(true);
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -1883,7 +1809,7 @@ app.on("second-instance", (_event, argv) => {
     void handleActivationDeepLink(deepLink);
     return;
   }
-  focusSettingsWindow();
+  if (runtimeReady) focusSettingsWindow();
 });
 
 app.whenReady().then(async () => {
@@ -1891,16 +1817,16 @@ app.whenReady().then(async () => {
   registerDeepLinkProtocol();
   try {
     await prepareRuntime();
-  } catch (error) {
-    console.error(`${logPrefix} packaged runtime failed:`, error);
+  } catch {
+    console.error(`${logPrefix} packaged runtime failed:`);
     app.quit();
     return;
   }
 
+  runtimeReady = true;
   createSettingsWindow();
   createOverlayWindow();
   startFlowTap();
-  startFocusPolling();
   void scheduleLicenseRefresh();
   void refreshLicenseIfDue();
   void drainActivationDeepLinks();
@@ -1908,32 +1834,31 @@ app.whenReady().then(async () => {
     void toggleOverlay();
   });
 
-  ipcMain.handle("best-input:commit-text", async (_event, text: string) => {
-    setFlowTapActive(false);
-    overlayWindow?.hide();
-    overlayLayout = "bar";
-    if (!text) {
-      return { ok: false, error: "empty_text" };
-    }
-
+  ipcMain.handle("best-input:commit-text", async (event, text: string) => {
     const snapshot = lastFocusSnapshot;
+    if (!snapshot?.pid || event.sender !== overlayWindow?.webContents || !overlayWindow.isVisible()) {
+      return { ok: false, error: "target_changed" };
+    }
+    if (typeof text !== "string" || !text || text.length > 16384) {
+      return { ok: false, error: "invalid_text" };
+    }
+    setFlowTapActive(false);
     lastFocusSnapshot = null;
-    console.info(`${logPrefix} commit target`, {
-      pid: snapshot?.pid ?? null,
-      focusedFrame: snapshot?.focusedFrame ?? null,
-      textLength: text.length
-    });
 
     const startedAt = Date.now();
     const response = await runBridge<BridgeCommandResponse>("commit", {
       pid: snapshot?.pid ?? null,
       text,
       focusedFrame: snapshot?.focusedFrame ?? null,
-      restoreClipboard: false
+      restoreClipboard: true
     });
     updateBridgeAccessibilityStatus(response as BridgeCommandResponse);
     if (!response.ok) {
-      console.error(`${logPrefix} commit failed:`, response.error);
+      if (overlayWindow?.isVisible() && !lastFocusSnapshot &&
+          !["target_changed", "secure_input"].includes(response.error ?? "")) {
+        lastFocusSnapshot = snapshot;
+        setFlowTapActive(true);
+      }
       enqueueUsageEvent({
         type: "commit_error",
         status: 0,
@@ -1941,10 +1866,11 @@ app.whenReady().then(async () => {
         error_code: response.error ?? "commit_failed"
       });
     } else {
-      console.info(`${logPrefix} commit completed`, {
-        method: response.method ?? null,
-        detail: response.detail ?? null
-      });
+      if (!lastFocusSnapshot) {
+        overlayWindow?.hide();
+        overlayLayout = "bar";
+        resetOverlayRenderer();
+      }
       enqueueUsageEvent({
         type: "commit",
         status: 200,
@@ -1952,7 +1878,6 @@ app.whenReady().then(async () => {
       });
     }
 
-    resetOverlayRenderer();
     return response;
   });
 
@@ -2025,6 +1950,7 @@ app.whenReady().then(async () => {
         systemPreferences.isTrustedAccessibilityClient(true);
       }
       if (target === "inputMonitoring") {
+        flowTapProcess?.stdin?.write(JSON.stringify({ requestPermission: true }) + "\n");
         setTimeout(maybeRestartFlowTapForPermissionRecheck, 1500);
         setTimeout(maybeRestartFlowTapForPermissionRecheck, 4000);
         setTimeout(maybeRestartFlowTapForPermissionRecheck, 8000);

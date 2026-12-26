@@ -1,10 +1,14 @@
+import AppKit
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Foundation
 
 struct FlowTapCommand: Decodable {
     let active: Bool?
     let quit: Bool?
+    let pid: pid_t?
+    let requestPermission: Bool?
 }
 
 struct FlowTapKeyEvent: Encodable {
@@ -31,7 +35,7 @@ struct FlowTapErrorEvent: Encodable {
 
 final class FlowTapController {
     private var eventTap: CFMachPort?
-    private var active = false
+    private var targetPID: pid_t?
     private var permissionRetryTimer: Timer?
     private var hasEmittedPermissionError = false
     private let lock = NSLock()
@@ -39,7 +43,7 @@ final class FlowTapController {
 
     func run() {
         startCommandReader()
-        if !installEventTapIfPossible(requestAccess: true) {
+        if !installEventTapIfPossible(requestAccess: false) {
             permissionRetryTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
                 guard let self else {
                     timer.invalidate()
@@ -66,6 +70,14 @@ final class FlowTapController {
             _ = CGRequestListenEventAccess()
         }
 
+        guard CGPreflightListenEventAccess() else {
+            if !hasEmittedPermissionError {
+                emit(FlowTapStatusEvent(active: false, inputMonitoringGranted: false,
+                                        detail: "input_monitoring_permission_required"))
+                hasEmittedPermissionError = true
+            }
+            return false
+        }
         let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
         let context = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
@@ -113,7 +125,14 @@ final class FlowTapController {
             return Unmanaged.passUnretained(event)
         }
 
-        guard type == .keyDown, isActive(), let keyEvent = flowKeyEvent(from: event) else {
+        guard type == .keyDown, let pid = activeTarget() else {
+            return Unmanaged.passUnretained(event)
+        }
+        guard !IsSecureEventInputEnabled(), NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            setActive(false, pid: nil, reason: "target_changed")
+            return Unmanaged.passUnretained(event)
+        }
+        guard let keyEvent = flowKeyEvent(from: event) else {
             return Unmanaged.passUnretained(event)
         }
 
@@ -134,29 +153,36 @@ final class FlowTapController {
                     exit(0)
                 }
 
+                if command.requestPermission == true {
+                    DispatchQueue.main.async { [weak self] in
+                        _ = self?.installEventTapIfPossible(requestAccess: true)
+                    }
+                }
                 if let active = command.active {
-                    self?.setActive(active)
+                    self?.setActive(active, pid: command.pid)
                 }
             }
+            // EOF means the parent exited. Never leave an orphaned active tap.
+            exit(0)
         }
     }
 
-    private func setActive(_ nextActive: Bool) {
+    private func setActive(_ active: Bool, pid: pid_t?, reason: String? = nil) {
+        let enabled = active && (pid ?? 0) > 0 && CGPreflightListenEventAccess()
         lock.lock()
-        active = nextActive
+        targetPID = enabled ? pid : nil
         lock.unlock()
         emit(FlowTapStatusEvent(
-            active: nextActive,
+            active: enabled,
             inputMonitoringGranted: CGPreflightListenEventAccess(),
-            detail: nextActive ? "active" : "inactive"
+            detail: reason ?? (enabled ? "active" : "inactive")
         ))
     }
 
-    private func isActive() -> Bool {
+    private func activeTarget() -> pid_t? {
         lock.lock()
-        let value = active
-        lock.unlock()
-        return value
+        defer { lock.unlock() }
+        return targetPID
     }
 
     private func flowKeyEvent(from event: CGEvent) -> FlowTapKeyEvent? {
@@ -167,6 +193,8 @@ final class FlowTapController {
         let ctrlKey = flags.contains(.maskControl)
         let altKey = flags.contains(.maskAlternate)
 
+        // Leave application shortcuts and the global overlay toggle to macOS.
+        guard !altKey, !(metaKey || ctrlKey) || keyCode == 36 else { return nil }
         guard let mapped = mapKeyCode(keyCode, shifted: shiftKey) else {
             return nil
         }

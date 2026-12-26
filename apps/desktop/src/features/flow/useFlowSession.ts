@@ -51,7 +51,7 @@ function segmentRaw(raw: string) {
 }
 
 export function useFlowSession({
-  autoRewrite = true,
+  autoRewrite = false,
   autoRewriteDelayMs = defaultAutoRewriteDelayMs,
   initialEdge = "bottom",
   onCommitText,
@@ -82,16 +82,28 @@ export function useFlowSession({
   const commitInFlight = useRef(false);
   const rewrittenSourceRef = useRef("");
   const rawRef = useRef("");
+  const compositionVersion = useRef(0);
+  const decodedRaw = useRef("");
 
   const rawSegments = useMemo(() => segmentRaw(raw), [raw]);
 
   const setRaw = useCallback((value: string | ((current: string) => string)) => {
-    setRawState((current) => {
-      const next = typeof value === "function" ? value(current) : value;
-      rawRef.current = next;
-      return next;
-    });
-  }, []);
+    const next = typeof value === "function" ? value(rawRef.current) : value;
+    if (next === rawRef.current) return;
+    // Invalidate synchronously, before React renders or the debounce timer fires.
+    compositionVersion.current += 1;
+    decodeRequestId.current += 1;
+    rewriteRequestId.current += 1;
+    decodedRaw.current = "";
+    rewrittenSourceRef.current = "";
+    rawRef.current = next;
+    setRawState(next);
+    setDecodeCandidates(initialDecodeCandidates);
+    setRewriteCandidates(initialRewriteCandidates);
+    setRewriteState("idle");
+    setActiveGroup("decode");
+    setSelectedIndex(0);
+  }, [initialDecodeCandidates, initialRewriteCandidates]);
 
   const clearTimer = (timer: React.MutableRefObject<number | null>) => {
     if (timer.current !== null) {
@@ -150,12 +162,13 @@ export function useFlowSession({
 
   const resolveDecodeCandidateForCommit = useCallback(async (index: number) => {
     const source = decodeCandidates[index] ?? decodeCandidates[0];
-    if (source) {
+    if (source && decodedRaw.current === rawRef.current) {
       return source;
     }
 
-    const rawInput = rawRef.current.trim();
-    if (!rawInput) {
+    const rawInput = rawRef.current;
+    const version = compositionVersion.current;
+    if (!rawInput.trim()) {
       return undefined;
     }
 
@@ -163,9 +176,12 @@ export function useFlowSession({
       fallbackCandidates: initialDecodeCandidates,
       fallbackEngine: offlineEngineLabel
     });
+    if (compositionVersion.current !== version) return undefined;
+    decodedRaw.current = rawInput;
     setDecodeCandidates(result.candidates);
     setEngineLabel(result.offline ? offlineEngineLabel : result.engine);
-    return result.candidates[index] ?? result.candidates[0];
+    return result.candidates[index] ?? result.candidates[0] ??
+      { id: "raw", text: rawInput, source: "local" as const };
   }, [decodeCandidates, initialDecodeCandidates, offlineEngineLabel]);
 
   const commit = useCallback(
@@ -174,6 +190,7 @@ export function useFlowSession({
         return;
       }
 
+      const version = compositionVersion.current;
       commitInFlight.current = true;
       void (async () => {
         try {
@@ -182,16 +199,14 @@ export function useFlowSession({
               ? rewriteCandidates[index] ?? rewriteCandidates[0]
               : await resolveDecodeCandidateForCommit(index);
           const text = candidateText(candidate);
-          if (!text) {
-            return;
-          }
-
+          if (!text || compositionVersion.current !== version) return;
           await Promise.resolve(onCommitText?.(text));
-        } catch (error) {
-          console.error("[Nerva Input] commit failed:", error);
+          if (compositionVersion.current === version) resetSession();
+        } catch {
+          // Preserve text for retry. The overlay reports a short, nondiagnostic message.
+          if (compositionVersion.current === version) setEngineLabel("未能提交，可重试");
         } finally {
           commitInFlight.current = false;
-          resetSession();
         }
       })();
     },
@@ -219,6 +234,11 @@ export function useFlowSession({
     }
     rewrittenSourceRef.current = sourceText;
     setRewriteCandidates(result.candidates);
+    if (!result.candidates.length) {
+      setRewriteState("idle");
+      setEngineLabel("改写暂不可用，保留本地候选");
+      return;
+    }
     setEngineLabel(result.offline ? offlineEngineLabel : "Rewrite");
     setRewriteState("ready");
     if (options.activateGroup) {
@@ -231,9 +251,11 @@ export function useFlowSession({
     if (!rawRef.current.trim() || rewriteState === "loading") {
       return;
     }
-    const sourceText = candidateText(decodeCandidates[0]);
-    await runRewrite(sourceText, { activateGroup: true });
-  }, [decodeCandidates, rewriteState, runRewrite]);
+    const sourceText = candidateText(await resolveDecodeCandidateForCommit(0));
+    if (sourceText && decodedRaw.current === rawRef.current) {
+      await runRewrite(sourceText, { activateGroup: true });
+    }
+  }, [resolveDecodeCandidateForCommit, rewriteState, runRewrite]);
 
   useEffect(() => {
     if (!raw.trim()) {
@@ -257,6 +279,7 @@ export function useFlowSession({
       if (decodeRequestId.current !== requestId) {
         return;
       }
+      decodedRaw.current = raw;
       setDecodeCandidates(result.candidates);
       setEngineLabel(result.offline ? offlineEngineLabel : result.engine);
       setRewriteState("idle");
@@ -270,7 +293,7 @@ export function useFlowSession({
 
   useEffect(() => {
     clearTimer(autoRewriteTimer);
-    if (!autoRewrite || !raw.trim() || decodeCandidates.length === 0) {
+    if (!autoRewrite || !raw.trim() || decodedRaw.current !== raw || decodeCandidates.length === 0) {
       return;
     }
 
@@ -280,7 +303,9 @@ export function useFlowSession({
     }
 
     autoRewriteTimer.current = window.setTimeout(() => {
-      void runRewrite(sourceText, { activateGroup: false });
+      if (rawRef.current === raw && !commitInFlight.current) {
+        void runRewrite(sourceText, { activateGroup: false });
+      }
     }, autoRewriteDelayMs);
 
     return () => clearTimer(autoRewriteTimer);
@@ -331,6 +356,7 @@ export function useFlowSession({
 
       if (event.key === "Tab") {
         event.preventDefault();
+        if (rewriteCandidates.length === 0) return;
         setActiveGroup((value) => (value === "decode" ? "rewrite" : "decode"));
         setSelectedIndex(0);
         return;
@@ -386,6 +412,7 @@ export function useFlowSession({
     commit,
     generateRewrite,
     phase,
+    rewriteCandidates.length,
     rewriteState,
     selectedIndex,
     setRaw,
@@ -399,6 +426,8 @@ export function useFlowSession({
       clearTimer(autoRewriteTimer);
       clearTimer(beatTimer);
       rewriteRequestId.current += 1;
+      decodeRequestId.current += 1;
+      compositionVersion.current += 1;
     };
   }, []);
 

@@ -465,6 +465,7 @@ function OverviewView() {
 }
 
 function SettingsView() {
+  const [autoRewriteEnabled, setAutoRewriteEnabled] = useState(false);
   const [autoRewriteDelayMs, setAutoRewriteDelayMs] = useState(defaultAutoRewriteDelayMs);
   const [deepSeekConfig, setDeepSeekConfig] = useState<DeepSeekConfig | null>(null);
   const [deepSeekApiKey, setDeepSeekApiKey] = useState("");
@@ -473,7 +474,9 @@ function SettingsView() {
   const [deepSeekStatus, setDeepSeekStatus] = useState("读取配置中");
 
   useEffect(() => {
-    setAutoRewriteDelayMs(readFlowSettings(window.localStorage).autoRewriteDelayMs);
+    const settings = readFlowSettings(window.localStorage);
+    setAutoRewriteEnabled(settings.autoRewriteEnabled);
+    setAutoRewriteDelayMs(settings.autoRewriteDelayMs);
     const bestInput = (window as DashboardWindow).bestInput;
     void bestInput
       ?.getDeepSeekConfig?.()
@@ -489,7 +492,7 @@ function SettingsView() {
   }, []);
 
   const updateAutoRewriteDelay = (value: number) => {
-    const nextSettings = { autoRewriteDelayMs: value };
+    const nextSettings = { autoRewriteEnabled, autoRewriteDelayMs: value };
     setAutoRewriteDelayMs(value);
     writeFlowSettings(nextSettings, window.localStorage);
   };
@@ -545,13 +548,31 @@ function SettingsView() {
         <div className="grid gap-3 text-sm">
           <div className="flex items-center justify-between"><span className="text-white/[0.55]">Pinyin baseline</span><StatusPill text="Rime" tone="good" /></div>
           <div className="flex items-center justify-between"><span className="text-white/[0.55]">Rewrite model</span><StatusPill text="DeepSeek V4 Flash" tone={deepSeekConfig?.apiKeyConfigured ? "good" : "neutral"} /></div>
-          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Auto rewrite</span><StatusPill text={formatDelaySeconds(autoRewriteDelayMs)} tone="good" /></div>
-          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Engine endpoint</span><span className="font-mono text-xs text-white/[0.45]">127.0.0.1:8765</span></div>
+          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Auto rewrite</span><StatusPill text={autoRewriteEnabled ? formatDelaySeconds(autoRewriteDelayMs) : "已关闭"} tone={autoRewriteEnabled ? "good" : "neutral"} /></div>
+          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Engine endpoint</span><span className="font-mono text-xs text-white/[0.45]">仅本机 · 随机端口</span></div>
         </div>
       </ShellPanel>
 
       <ShellPanel title="Flow">
         <div className="grid gap-4">
+          <label className="flex cursor-pointer items-start gap-3 text-sm text-white/80">
+            <input
+              checked={autoRewriteEnabled}
+              className="mt-1 accent-emerald-300"
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                writeFlowSettings({ autoRewriteDelayMs, autoRewriteEnabled: enabled }, window.localStorage);
+                setAutoRewriteEnabled(enabled);
+              }}
+              type="checkbox"
+            />
+            <span>
+              暂停输入后自动改写
+              <span className="mt-1 block text-xs leading-5 text-white/60">
+                开启后，首选候选会发往订阅服务或配置的 DeepSeek 接口。默认关闭，可按 ⌘ + 回车单次发送。
+              </span>
+            </span>
+          </label>
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-sm font-medium text-white/75">Auto rewrite delay</div>
@@ -565,6 +586,7 @@ function SettingsView() {
             max={maxAutoRewriteDelayMs}
             min={minAutoRewriteDelayMs}
             onChange={(event) => updateAutoRewriteDelay(Number(event.target.value))}
+            disabled={!autoRewriteEnabled}
             step={autoRewriteDelayStepMs}
             type="range"
             value={autoRewriteDelayMs}

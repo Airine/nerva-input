@@ -46,9 +46,11 @@ def main() -> int:
                 print(json.dumps({"baseline": service.baseline_name, "passed": passed}))
                 return 0 if passed else 1
 
+    token = os.environ.pop("BEST_INPUT_ENGINE_TOKEN", None)
+    if not token or len(token) != 64 or args.port != 0 or args.host != "127.0.0.1":
+        raise ValueError("This engine must be started by the desktop app.")
     load_app_environment()
     configure_runtime(Path.home() / "Library/Application Support/Nerva Input/rime-1")
-    token = os.environ.pop("BEST_INPUT_ENGINE_TOKEN", None)
     with make_http_server(host=args.host, port=args.port, token=token) as server:
         print(json.dumps({"ready": True, "port": server.server_port}), flush=True)
         server.serve_forever()

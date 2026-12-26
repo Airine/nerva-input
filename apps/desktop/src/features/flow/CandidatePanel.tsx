@@ -189,7 +189,7 @@ const CandidateGroups = memo(function CandidateGroups({
           </div>
         ) : rewriteState === "idle" ? (
           <div className="rewrite-off">
-            输入暂停后自动改写
+            改写会发送首选候选至模型服务
             <button className="gen-btn" onClick={onGenerateRewrite} type="button">
               <span className="kbd">⌘</span>
               <span className="kbd">↵</span>
