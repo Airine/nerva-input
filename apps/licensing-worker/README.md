@@ -6,6 +6,12 @@ Cloudflare Worker backend for the Nerva Input DMG distribution path. It handles 
 
 From the repository root, run `npm --prefix apps/licensing-worker ci`, `npm --prefix apps/licensing-worker run typecheck` and `npm --prefix apps/licensing-worker test`. The tests use fixtures. They require no live Cloudflare account. Desktop builds never run a deployment, seed a database, or contact the production licensing API.
 
+## Request limits and admin pages
+
+The Worker counts bytes in the incoming stream before parsing a body. The normal limit is 256 KiB. Admin login allows 8 KiB and Stripe webhooks allow 1 MiB. Payment screenshots allow 1 MiB inline or 8 MiB with R2, plus 64 KiB for multipart fields. Over-limit requests return HTTP 413 even when no length was declared.
+
+Admin login and bearer credentials use fixed-length HMAC comparisons. The admin pages only submit forms to the same origin and use a per-response nonce for styles. Screenshots may be shown as data images. Scripts and framing are disabled.
+
 ## Deployment Runbook
 
 Only an authorized operator should run the following steps. Database creation, writes, secret updates, smoke activations and deployment have live side effects. Use a dedicated staging account first. The checked-in `wrangler.toml` is a template. Keep account identifiers, production origins, real configuration and all signing material out of Git. Use a separate local copy named `wrangler.toml.local`, set `NERVA_WRANGLER_CONFIG` to its absolute path for the operator scripts, and pass `--config "$NERVA_WRANGLER_CONFIG"` to Wrangler commands that target it. Never source a combined secret file into a desktop build.

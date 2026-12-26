@@ -362,6 +362,50 @@ async function verifySignedEntitlement(env: Env, entitlement: SignedEntitlement)
   );
 }
 
+// Apply the cap before any JSON, text, webhook or multipart parser buffers
+// input. Content-Length is only an early rejection hint, never a trust boundary.
+async function boundedRequest(request: Request, env: Env): Promise<Request | Response> {
+  if (request.method !== "POST") return request;
+  const pathname = new URL(request.url).pathname;
+  const limit = pathname === "/admin/session" ? 8192 :
+    pathname === "/v1/payment-submissions" ? (env.PAYMENT_SCREENSHOTS ? 8 : 1) * 1024 * 1024 + 64 * 1024 :
+    pathname === "/v1/stripe/webhook" ? 1024 * 1024 : 256 * 1024;
+  const tooLarge = () => errorResponse(413, pathname === "/admin/session" ? "form_too_large" : "body_too_large");
+  const declared = request.headers.get("Content-Length");
+  if (declared !== null && !/^\d+$/.test(declared)) return errorResponse(400, "invalid_content_length");
+  if (Number(declared) > limit) {
+    void request.body?.cancel().catch(() => {});
+    return tooLarge();
+  }
+  if (!request.body) return request;
+  const reader = request.body.getReader();
+  let bytes = new Uint8Array(8192);
+  let size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.byteLength > limit - size) {
+        void reader.cancel().catch(() => {});
+        return tooLarge();
+      }
+      if (size + value.byteLength > bytes.length) {
+        const next = new Uint8Array(Math.min(limit, Math.max(bytes.length * 2, size + value.byteLength)));
+        next.set(bytes);
+        bytes = next;
+      }
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+    // Preserve the exact webhook bytes and multipart boundary.
+    return new Request(request, { body: bytes.subarray(0, size) });
+  } catch {
+    return errorResponse(400, "invalid_request_body");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function readJson(request: Request) {
   const contentType = request.headers.get("Content-Type") ?? "";
   if (
@@ -709,7 +753,7 @@ async function accessJwtEmail(env: Env, request: Request) {
 }
 
 async function isAdmin(env: Env, request: Request) {
-  if (adminTokenResult(env, request) === "valid" || await validAdminSession(env, request)) {
+  if (await validAdminToken(env, adminBearer(request)) || await validAdminSession(env, request)) {
     return true;
   }
   const email = await accessJwtEmail(env, request);
@@ -723,21 +767,31 @@ async function isAdmin(env: Env, request: Request) {
   return allowlist.length > 0 && allowlist.includes(email);
 }
 
-function adminTokenResult(env: Env, request: Request): "valid" | "invalid" | "missing" {
-  const configured = env.ADMIN_API_TOKEN?.trim();
-  if (!configured) {
-    return "missing";
+function adminBearer(request: Request) {
+  return request.headers.get("Authorization")?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+}
+
+async function validAdminToken(env: Env, provided: string | undefined) {
+  const expected = env.ADMIN_API_TOKEN?.trim();
+  if (!expected || !provided) return false;
+  // Compare fixed-size MACs. This ephemeral comparison key is independent of
+  // both the session key and the durable identifiers used by the service.
+  const key = await crypto.subtle.importKey(
+    "raw", crypto.getRandomValues(new Uint8Array(32)),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]
+  );
+  const expectedMac = await crypto.subtle.sign("HMAC", key, encoder.encode(expected));
+  const candidate = encoder.encode(provided);
+  if ("timingSafeEqual" in crypto.subtle && typeof crypto.subtle.timingSafeEqual === "function") {
+    const providedMac = await crypto.subtle.sign("HMAC", key, candidate);
+    return crypto.subtle.timingSafeEqual(expectedMac, providedMac);
   }
-  const authorization = request.headers.get("Authorization") ?? "";
-  const provided = authorization.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  if (!provided) {
-    return "missing";
-  }
-  return provided === configured ? "valid" : "invalid";
+  // Standard WebCrypto (including the Node test runner) has no Workers extension.
+  return crypto.subtle.verify("HMAC", key, expectedMac, candidate);
 }
 
 function adminAuthFailure(env: Env, request: Request) {
-  return errorResponse(adminTokenResult(env, request) === "invalid" ? 403 : 401, "admin_required");
+  return errorResponse(env.ADMIN_API_TOKEN?.trim() && adminBearer(request) ? 403 : 401, "admin_required");
 }
 
 const adminCookie = "__Host-nerva_admin_session";
@@ -759,6 +813,14 @@ async function validAdminSession(env: Env, request: Request) {
   return crypto.subtle.verify("HMAC", key, signature, encoder.encode(`nerva-admin:${expiry}:${nonce}`));
 }
 
+function adminHtmlHeaders(styleNonce?: string) {
+  const styles = styleNonce ? `'nonce-${styleNonce}'` : "'none'";
+  return {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": `default-src 'none'; script-src 'none'; style-src ${styles}; img-src data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`
+  };
+}
+
 function adminLoginPage() {
   return new Response(`<!doctype html><html lang="en">
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -768,8 +830,7 @@ function adminLoginPage() {
       <label>Admin token <input name="token" type="password" autocomplete="current-password" required></label>
       <button type="submit">Sign in</button>
     </form></main></body></html>`,
-    {status: 401, headers: {"Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}});
+    {status: 401, headers: adminHtmlHeaders()});
 }
 
 async function startAdminSession(env: Env, request: Request) {
@@ -779,9 +840,8 @@ async function startAdminSession(env: Env, request: Request) {
     return errorResponse(403, "admin_required");
   }
   const secret = env.ADMIN_API_TOKEN?.trim();
-  if (Number(request.headers.get("Content-Length")) > 8192) return errorResponse(413, "form_too_large");
   const form = new URLSearchParams(await request.text());
-  if (!secret || form.get("token")?.trim() !== secret) return errorResponse(403, "admin_required");
+  if (!secret || !(await validAdminToken(env, form.get("token")?.trim()))) return errorResponse(403, "admin_required");
   const expiry = Date.now() + adminLifetimeSeconds * 1000;
   const nonce = randomToken(24);
   const mac = await hmacHex(secret, `nerva-admin:${expiry}:${nonce}`);
@@ -1098,6 +1158,7 @@ async function approvePaymentSubmission(env: Env, request: Request, submissionId
 }
 
 function adminResultPage(title: string, body: string) {
+  const nonce = randomToken(18);
   return new Response(
     `<!doctype html>
       <html lang="en">
@@ -1105,7 +1166,7 @@ function adminResultPage(title: string, body: string) {
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <title>${escapeHtml(title)}</title>
-          <style>
+          <style nonce="${nonce}">
             body { background: #101014; color: #f5f5f5; font: 14px system-ui, sans-serif; margin: 32px; }
             section { border: 1px solid rgba(255,255,255,.14); border-radius: 8px; padding: 18px; max-width: 760px; }
             table { border-collapse: collapse; margin: 16px 0; width: 100%; }
@@ -1122,7 +1183,7 @@ function adminResultPage(title: string, body: string) {
           </section>
         </body>
       </html>`,
-    { headers: { "Content-Type": "text/html; charset=utf-8" } }
+    { headers: adminHtmlHeaders(nonce) }
   );
 }
 
@@ -1333,7 +1394,7 @@ async function renderAdminPage(env: Env, request: Request) {
           <td>
             ${
               submission.screenshot_data_url
-                ? `<img alt="payment screenshot" src="${escapeHtml(submission.screenshot_data_url)}" style="max-width: 180px; max-height: 180px; border-radius: 6px;" />`
+                ? `<img alt="payment screenshot" src="${escapeHtml(submission.screenshot_data_url)}" class="screenshot" />`
                 : `<code>${escapeHtml(submission.screenshot_key)}</code>`
             }
           </td>
@@ -1352,15 +1413,17 @@ async function renderAdminPage(env: Env, request: Request) {
         </tr>`
     )
     .join("");
+  const nonce = randomToken(18);
   const html = `<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>Nerva Input Admin</title>
-        <style>
+        <style nonce="${nonce}">
           body { background: #101014; color: #f5f5f5; font: 14px system-ui, sans-serif; margin: 32px; }
           h1 { font-size: 24px; }
+          .screenshot { max-width: 180px; max-height: 180px; border-radius: 6px; }
           section { border: 1px solid rgba(255,255,255,.14); border-radius: 8px; padding: 18px; margin: 18px 0; }
           input, select, button { background: #1c1c22; color: #fff; border: 1px solid rgba(255,255,255,.18); border-radius: 6px; padding: 8px 10px; }
           table { width: 100%; border-collapse: collapse; }
@@ -1402,7 +1465,7 @@ async function renderAdminPage(env: Env, request: Request) {
         <section><h2>Usage events</h2><p>Open a license detail API route to inspect recent usage/error rows.</p></section>
       </body>
     </html>`;
-  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  return new Response(html, { headers: adminHtmlHeaders(nonce) });
 }
 
 async function health(env: Env) {
@@ -1984,7 +2047,9 @@ async function route(request: Request, env: Env) {
 export default {
   async fetch(request: Request, env: Env) {
     if (!allowBrowserOrigin(request, env)) return errorResponse(403, "origin_denied");
-    const response = request.method === "OPTIONS" ? new Response(null, { status: 204 }) : await route(request, env);
+    const input = await boundedRequest(request, env);
+    const response = input instanceof Response ? input :
+      request.method === "OPTIONS" ? new Response(null, { status: 204 }) : await route(input, env);
     return responseHeaders(response, request);
   }
 };

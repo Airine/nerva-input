@@ -1375,3 +1375,127 @@ describe("CORS", () => {
     expect(response.headers.get("Access-Control-Allow-Credentials")).toBe("true");
   });
 });
+
+describe("bounded requests and the admin HTML contract", () => {
+  let env: Env;
+  const origin = "https://license.nerva.test";
+  const encoder = new TextEncoder();
+
+  beforeEach(async () => {
+    env = await createTestEnv();
+    env.ADMIN_API_TOKEN = "fixture-only";
+  });
+
+  function streamed(path: string, chunks: Uint8Array[], declared?: string) {
+    const headers = new Headers({ Origin: origin, "Content-Type": "application/x-www-form-urlencoded" });
+    if (declared !== undefined) headers.set("Content-Length", declared);
+    const init = {
+      method: "POST", headers, duplex: "half",
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        }
+      })
+    };
+    return worker.fetch(new Request(origin + path, init), env);
+  }
+
+  it("counts streamed bytes even with no length, a low declared length or multibyte text", async () => {
+    const token = encoder.encode("token=fixture-only&note=");
+    for (const length of [undefined, "12"]) {
+      const login = await streamed("/admin/session", [token, encoder.encode("测".repeat(3000))], length);
+      expect(login.status).toBe(413);
+      expect(login.headers.get("Set-Cookie")).toBeNull();
+      expect(await login.json()).toEqual({ error: "form_too_large" });
+    }
+    expect((await streamed("/admin/session", [token], "8193")).status).toBe(413);
+    expect((await streamed("/admin/session", [token], "unknown")).status).toBe(400);
+    const padded = encoder.encode("x".repeat(8192 - token.byteLength));
+    expect((await streamed("/admin/session", [token, padded])).status).toBe(303);
+    expect((await streamed("/admin/session", [token, padded, new Uint8Array(1)])).status).toBe(413);
+  });
+
+  it.each([
+    ["/v1/licenses/check", 256 * 1024],
+    ["/v1/stripe/webhook", 1024 * 1024],
+    ["/v1/payment-submissions", 8 * 1024 * 1024 + 64 * 1024]
+  ] as const)("caps %s before dispatch and parsing", async (path, limit) => {
+    const response = await streamed(path, [new Uint8Array(limit), new Uint8Array(1)]);
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "body_too_large" });
+  });
+
+  it("uses the smaller screenshot allowance when no R2 binding is available", async () => {
+    delete env.PAYMENT_SCREENSHOTS;
+    const result = await streamed("/v1/payment-submissions", [new Uint8Array(1024 * 1024 + 64 * 1024 + 1)]);
+    expect(result.status).toBe(413);
+  });
+
+  it("cancels an over-limit stream without waiting for an end marker", async () => {
+    const cancel = vi.fn();
+    const init = {
+      method: "POST", duplex: "half",
+      body: new ReadableStream<Uint8Array>({
+        start(controller) { controller.enqueue(new Uint8Array(8193)); },
+        cancel
+      })
+    };
+    const response = await worker.fetch(new Request(origin + "/admin/session", init), env);
+    expect(response.status).toBe(413);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("uses fixed-length HMACs for both Workers admin comparison paths", async () => {
+    const compare = vi.fn((left: ArrayBuffer, right: ArrayBuffer) => {
+      const provided = new Uint8Array(right);
+      return new Uint8Array(left).every((byte, index) => provided[index] === byte);
+    });
+    const previous = Object.getOwnPropertyDescriptor(crypto.subtle, "timingSafeEqual");
+    Object.defineProperty(crypto.subtle, "timingSafeEqual", { value: compare, configurable: true });
+    try {
+      const valid = await get(env, "/admin", { Authorization: "Bearer fixture-only" });
+      const invalid = await postForm(env, "/admin/session", new URLSearchParams({ token: "bad" }), { Origin: origin });
+      expect(valid.status).toBe(200);
+      expect(invalid.status).toBe(403);
+      expect(compare).toHaveBeenCalledTimes(2);
+      for (const [left, right] of compare.mock.calls) {
+        expect(left.byteLength).toBe(32);
+        expect(right.byteLength).toBe(32);
+      }
+    } finally {
+      if (previous) Object.defineProperty(crypto.subtle, "timingSafeEqual", previous);
+      else Reflect.deleteProperty(crypto.subtle, "timingSafeEqual");
+    }
+  });
+
+  it("gives each admin document a restrictive CSP and a distinct stylesheet nonce", async () => {
+    const auth = { Accept: "text/html", Authorization: "Bearer fixture-only" };
+    const pages = [
+      await get(env, "/admin", { Accept: "text/html" }),
+      await get(env, "/admin", auth),
+      await postForm(env, "/v1/admin/licenses", new URLSearchParams({ plan: "license" }), auth)
+    ];
+    const nonces = new Set<string>();
+    for (const page of pages) {
+      const policy = page.headers.get("Content-Security-Policy");
+      expect(policy).toContain("default-src 'none'");
+      expect(policy).toContain("script-src 'none'");
+      expect(policy).toContain("img-src data:");
+      expect(policy).toContain("form-action 'self'");
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(policy).not.toContain("unsafe-inline");
+      const html = await page.text();
+      expect(html).not.toContain(" style=");
+      if (page.status === 401) {
+        expect(policy).toContain("style-src 'none'");
+      } else {
+        const nonce = html.match(/<style nonce="([A-Za-z0-9_-]+)">/)?.[1];
+        expect(nonce).toBeTruthy();
+        expect(policy).toContain(`style-src 'nonce-${nonce}'`);
+        if (nonce) nonces.add(nonce);
+      }
+    }
+    expect(nonces.size).toBe(2);
+  });
+});
