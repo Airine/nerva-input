@@ -79,11 +79,12 @@ test("missing, malformed and stalled children fail closed", async t => {
   await assert.rejects(launch(), /did not start/);
 });
 
-test("live signed runtime requires its session and recovers from bad requests", {
-  skip: !process.env.NERVA_TEST_SIGNED_ENGINE, timeout: 120000
+const packagedEngine = process.env.NERVA_TEST_PACKAGED_ENGINE || process.env.NERVA_TEST_SIGNED_ENGINE;
+test("live packaged runtime requires its session and recovers from bad requests", {
+  skip: !packagedEngine, timeout: 120000
 }, async t => {
   const home = fixture(t);
-  const session = await launchEngine(process.env.NERVA_TEST_SIGNED_ENGINE, home, home, () => {});
+  const session = await launchEngine(packagedEngine, home, home, () => {});
   t.after(async () => {
     if (session.child.exitCode === null && !session.child.signalCode) {
       const closed = once(session.child, "close");

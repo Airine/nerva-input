@@ -25,12 +25,16 @@ export NEXT_TELEMETRY_DISABLED=1
 
 ## 2. 无头验证
 
+Apple Silicon 在运行前会验证动态库的代码页。改写依赖路径后，干跑只为临时目录内的桥接器动态库重建本机代码封印，结束后随目录清除。正式构建始终使用 Developer ID 逐层签名，不允许回退。
+
 ```bash
 scripts/smoke-macos-product.sh
 python -m build --wheel --outdir dist
 ```
 
 冒烟脚本包括 Python 测试、Swift 伴随程序测试和历史 IME Release 编译、Worker 类型检查与离线测试、真实 Rime 评测、桌面 TypeScript、ESLint、Node 主进程协议测试、Next 静态导出、Electron 目录与签名策略检查，最后调用 `scripts/build-desktop-dmg.sh --dry-run`。若只需检查打包可直接单独运行该命令。干跑会创建临时目录并在结束时回收，不生成可分发镜像，不使用发布身份，不提交公证，不切换输入源或打开应用窗口。部署或安装必须另行安排。
+
+干跑也会预编译内置的 Rime 方案，验证 `rime-data/build/luna_pinyin_simp.schema.yaml` 与包内第三方说明，使用临时 HOME 和系统 PATH 执行冻结后的 `best-input-engine --self-test`。桥接器的运行时搜索路径和构建机依赖不得残留。干跑不会打开应用或调用真实授权服务。
 
 ## 3. 正式构建
 

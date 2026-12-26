@@ -158,7 +158,8 @@ def test_engine_packaging_uses_clean_python_venv():
     assert "sys.version_info[:2] != (3, 12)" in script
     assert "dist.version != version" in script
     assert all("==" in item for item in requirements if item and not item.startswith("#"))
-    assert '"--codesign-identity"' in script and '"--onedir"' in script
+    assert '"--codesign-identity"' not in script and '"--onedir"' in script
+    assert 'sign_frozen_engine(bin_dir, signer)' in script
 
 
 def test_engine_packaging_excludes_optional_interactive_modules():

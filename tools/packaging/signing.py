@@ -90,6 +90,8 @@ class Publisher:
             "Authority=Developer ID Application:" not in info
             or f"TeamIdentifier={self.team}" not in info
             or "Timestamp=" not in info
-            or (target.suffix != ".dmg" and "runtime" not in info)
+            or (target.suffix != ".dmg" and not re.search(
+                r"\bflags=0x[0-9a-f]+\([^)\r\n]*\bruntime\b[^)\r\n]*\)", info
+            ))
         ):
             raise ValueError(f"Missing Developer ID, secure timestamp or hardened runtime on {target.name}")

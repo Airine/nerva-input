@@ -36,7 +36,7 @@ def test_release_signing_requires_a_valid_developer_id(monkeypatch, tmp_path):
 
 def test_signature_verification_requires_timestamp_team_and_runtime(monkeypatch, tmp_path):
     signer = signing.Signing(tmp_path, "A" * 40, "ABCDEF1234", "fixture")
-    fields = ["Authority=Developer ID Application: Example", "TeamIdentifier=ABCDEF1234", "Timestamp=now", "flags=runtime"]
+    fields = ["Authority=Developer ID Application: Example", "TeamIdentifier=ABCDEF1234", "Timestamp=now", "flags=0x10000(runtime)"]
     for field in fields:
         monkeypatch.setattr(signing, "run", lambda *args: "\n".join(line for line in fields if line != field))
         with pytest.raises(ValueError):
@@ -120,7 +120,7 @@ def test_reviewer_needs_an_expected_team_and_no_signing_identity(monkeypatch, tm
     with pytest.raises(ValueError):
         signing.Publisher("")
     publisher = signing.Publisher("ABCDEF1234")
-    details = "Authority=Developer ID Application: Example\nTeamIdentifier=OTHER12345\nTimestamp=now\nflags=runtime"
+    details = "Authority=Developer ID Application: Example\nTeamIdentifier=OTHER12345\nTimestamp=now\nflags=0x10000(runtime)"
     commands = []
 
     def system_tool(*args, **kwargs):
@@ -185,3 +185,95 @@ def test_binary_review_includes_non_executable_libraries_and_minimum_os(monkeypa
     monkeypatch.setattr(verify_release, "run", lambda *args: "minos 26.0.1")
     with pytest.raises(ValueError):
         verify_release.check_binaries(tmp_path, publisher, "26.0")
+
+
+@pytest.mark.parametrize("flags", (
+    "flags=0x0(none)\nRuntime Version=26.0", "flags=runtime", "flags=0x10000(runtime_mode)",
+    "flags=0x0(none)\nExecutable=/path/runtime/bin/engine",
+))
+def test_hardened_runtime_must_be_a_codesign_flag(monkeypatch, tmp_path, flags):
+    info = "Authority=Developer ID Application: Example\nTeamIdentifier=ABCDEF1234\nTimestamp=now\n"
+    monkeypatch.setattr(signing, "run", lambda *args: info + flags)
+    with pytest.raises(ValueError, match="hardened runtime"):
+        signing.Publisher("ABCDEF1234").verify(tmp_path / "bin" / "engine")
+
+
+def test_rpaths_parser_accepts_spaces_and_ignores_other_load_commands(monkeypatch, tmp_path):
+    import build_runtime as runtime
+
+    commands = """
+          cmd LC_RPATH
+      cmdsize 56
+         path /opt/homebrew/opt/librime/lib (offset 12)
+          cmd LC_LOAD_DYLIB
+      cmdsize 112
+         name @loader_path/librime.1.dylib (offset 24)
+          cmd LC_RPATH
+      cmdsize 48
+         path /path with spaces/lib (offset 12)
+    """
+    monkeypatch.setattr(runtime, "run", lambda *args: commands)
+    assert runtime.rpaths(tmp_path / "bridge") == ["/opt/homebrew/opt/librime/lib", "/path with spaces/lib"]
+
+
+@pytest.mark.parametrize("signed", (False, True))
+def test_runtime_always_compiles_and_checks_the_frozen_engine(monkeypatch, tmp_path, signed):
+    import build_runtime as runtime
+
+    events = []
+    signer = Mock() if signed else None
+    output = tmp_path / "resources"
+
+    def fake_run(*args, **kwargs):
+        if "PyInstaller" in args:
+            assert "--codesign-identity" not in args
+            events.append("freeze")
+            frozen = Path(args[args.index("--distpath") + 1]) / "best-input-engine"
+            framework = frozen / "python/Python.framework/Versions/3.12"
+            framework.mkdir(parents=True)
+            (framework / "Python").write_bytes(b"python")
+            (frozen / "python/Python.framework/Python").symlink_to("Versions/3.12/Python")
+            (frozen / "python/module.so").write_bytes(b"module")
+            (frozen / "python/lib.dylib").write_bytes(b"library")
+            (frozen / "best-input-engine").write_bytes(b"engine")
+            return ""
+        assert args == (output / "bin/best-input-engine", "--self-test")
+        env = kwargs["env"]
+        assert env["PATH"] == "/usr/bin:/bin" and "PYTHONPATH" not in env
+        assert not any(Path(env["HOME"]).iterdir())
+        assert Path(env["BIM_HOME"]).parent == Path(env["HOME"])
+        events.append("self-test")
+        return '{"baseline":"rime","passed":true}'
+
+    def fake_bridge(bin_dir, *_):
+        (bin_dir / "best-input-rime-bridge").write_bytes(b"bridge")
+
+    def compile_schema(bin_dir, data_dir):
+        assert (bin_dir / "best-input-engine").is_file()
+        events.append("precompile")
+        (data_dir / "build").mkdir()
+        (data_dir / "build/luna_pinyin_simp.schema.yaml").write_bytes(b"schema")
+
+    monkeypatch.setattr(runtime.sys, "version_info", (3, 12))
+    monkeypatch.setattr(runtime.sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(runtime, "stage_data", lambda dest: (dest / "licenses").mkdir(parents=True))
+    monkeypatch.setattr(runtime, "stage_notices", lambda *_: None)
+    monkeypatch.setattr(runtime, "bundle_bridge", fake_bridge)
+    monkeypatch.setattr(runtime, "rpaths", lambda *_: [])
+    monkeypatch.setattr(runtime, "precompile_schema", compile_schema)
+    monkeypatch.setattr(runtime, "run", fake_run)
+    runtime.build(output, signer)
+    assert events == ["freeze", "precompile", "self-test"]
+    if signed:
+        targets = [call.args[0] for call in signer.sign.call_args_list]
+        assert [p.name for p in targets] == ["Python", "Python.framework", "lib.dylib", "module.so", "best-input-engine"]
+        assert not any(p.is_symlink() for p in targets)
+    notices = output / "licenses/THIRD_PARTY_NOTICES.txt"
+    assert "GNU GENERAL PUBLIC LICENSE" in notices.read_text()
+    assert "END OF TERMS AND CONDITIONS" in notices.read_text()
+    notices.write_bytes(b"incomplete")
+    with pytest.raises(ValueError, match="third-party notices"):
+        runtime.check_runtime(output)
+    (output / "rime-data/build/luna_pinyin_simp.schema.yaml").unlink()
+    with pytest.raises(ValueError, match="luna_pinyin_simp.schema.yaml"):
+        runtime.check_runtime(output)

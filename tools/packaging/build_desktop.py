@@ -12,7 +12,7 @@ import shutil
 import sys
 import tempfile
 
-from build_runtime import build as build_runtime
+from build_runtime import build as build_runtime, check_runtime
 from distribution import Distribution, ROOT, VERSION, inspect_payload
 from public_config import FIELDS, read_public_fields, write_packaged_license_config
 from signing import Signing, run
@@ -140,12 +140,14 @@ def check_package(app: Path, values: dict[str, str] | None, signer: Signing | No
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     if info["LSMinimumSystemVersion"] != "26.0":
         raise ValueError("Unexpected macOS deployment target.")
+    check_runtime(resources)
     verify_minimum_system(app, info["LSMinimumSystemVersion"])
     if info["CFBundleIdentifier"] != "com.nerva.input" or not info.get("ElectronAsarIntegrity"):
         raise ValueError("Expected a signed ASAR integrity record and desktop bundle identifier.")
     for path in ["renderer/index.html", "renderer/overlay/flow/index.html", "renderer/download/index.html",
                  "bin/BestInputBridge", "bin/BestInputFlowTap", "bin/best-input-engine",
-                 "rime-data/luna_pinyin_simp.schema.yaml", "licenses/electron-dist-LICENSE"]:
+                 "rime-data/luna_pinyin_simp.schema.yaml", "rime-data/build/luna_pinyin_simp.schema.yaml",
+                 "licenses/THIRD_PARTY_NOTICES.txt", "licenses/electron-dist-LICENSE"]:
         if not (resources / path).is_file():
             raise ValueError(f"Missing required resource {path}")
     run("node", DESKTOP / "scripts/verify-package.mjs", app, env=node_env())
@@ -159,10 +161,12 @@ def check_package(app: Path, values: dict[str, str] | None, signer: Signing | No
         for item in (resources / "bin").rglob("*"):
             if not item.is_symlink() and item.is_file() and os.access(item, os.X_OK):
                 signer.verify(item)
-        # Tests import the same host adapter as main.ts and spawn only a CLI child in a temporary home.
-        env = node_env() | {"NERVA_TEST_SIGNED_ENGINE": str(resources / "bin/best-input-engine")}
-        run("node", "--test", DESKTOP / "electron/runtimeGuard.test.mjs", env=env, timeout=180)
-        print("Signed helpers, public config, ASAR integrity, fuses and live engine verified.", flush=True)
+        print("Signed helpers and public config verified.", flush=True)
+    # Import the real host adapter, spawning only the packaged CLI in a temporary home.
+    env = node_env() | {"NERVA_TEST_PACKAGED_ENGINE": str(resources / "bin/best-input-engine")}
+    results = run("node", "--test", DESKTOP / "electron/runtimeGuard.test.mjs", env=env, timeout=180)
+    print(results.strip(), flush=True)
+    print("ASAR integrity, fuses and live engine verified.", flush=True)
 
 
 def build(work: Path, signer: Signing | None, values: dict[str, str] | None):
@@ -180,7 +184,7 @@ def build(work: Path, signer: Signing | None, values: dict[str, str] | None):
     check_package(app, values, signer)
     if not release:
         count = inspect_payload(app)
-        print(f"Dry run passed ({count} files). No credentials, signing, notarization or installation.", flush=True)
+        print(f"Dry run passed ({count} files). No credentials, release signing, notarization or installation.", flush=True)
         return
     release.notarize_apps(app, "Nerva-Input-Desktop", [app])
     release.finish(app, "Nerva-Input-Desktop", "Nerva Input Desktop",
