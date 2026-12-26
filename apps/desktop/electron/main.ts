@@ -18,6 +18,10 @@ import {
   checkedSettings, engineRequest, isHTTPS, isTrustedPage, launchEngine, writePrivateFile,
   type EngineSession
 } from "./runtimeGuard";
+import {
+  canRefreshLicense, failedLicenseRefresh, normalizeStoredLicense, postLicenseApi, serializeLicenseChanges,
+  type LicenseLocalState, type SignedEntitlement, type VerifiedSignedEntitlement
+} from "./licenseGuard";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -143,44 +147,6 @@ type DeepSeekConfigInput = {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
-};
-
-type LicensePlan = "license" | "subscription";
-
-type LicenseStatus = "needs_activation" | "active" | "grace" | "expired" | "revoked" | "error";
-
-type SignedEntitlement = {
-  payload?: {
-    license_id?: string;
-    plan?: LicensePlan;
-    status?: "active";
-    features?: string[];
-    expires_at?: string;
-    machine_hash?: string;
-    activated_at?: string;
-    issued_at?: string;
-    check_after?: string;
-    grace_until?: string;
-    signature_version?: "p256.v1";
-  };
-  signature?: string;
-};
-
-type VerifiedSignedEntitlement = SignedEntitlement & {
-  payload: Required<NonNullable<SignedEntitlement["payload"]>>;
-  signature: string;
-};
-
-type LicenseLocalState = {
-  status?: LicenseStatus;
-  plan?: LicensePlan;
-  features?: string[];
-  license_suffix?: string | null;
-  signed_entitlement?: SignedEntitlement | null;
-  last_check?: string | null;
-  activated_at?: string | null;
-  grace_until?: string | null;
-  error?: string | null;
 };
 
 type LicenseActivationInput = {
@@ -518,7 +484,11 @@ async function writeStoredLicenseKey(value: string) {
   fs.rmSync(licenseKeyFallbackPath(), { force: true });
 }
 
+// Keep a refusal in force even if the local cache cannot be replaced (e.g. full disk).
+let unpersistedRefusal: LicenseLocalState | undefined;
+
 function readLicenseState(): LicenseLocalState {
+  if (unpersistedRefusal) return unpersistedRefusal;
   return readJsonFile<LicenseLocalState>(licenseStatePath()) ?? {
     status: "needs_activation",
     plan: undefined,
@@ -544,7 +514,14 @@ function writeLicenseState(state: LicenseLocalState) {
     grace_until: state.grace_until ?? null,
     error: state.error ?? null
   };
-  writePrivateFile(licenseStatePath(), JSON.stringify(persisted, null, 2));
+  try {
+    writePrivateFile(licenseStatePath(), JSON.stringify(persisted, null, 2));
+    unpersistedRefusal = undefined;
+  } catch {
+    if (state.status === "active" || state.status === "grace") throw new Error("license_cache_unavailable");
+    unpersistedRefusal = persisted;
+    console.warn(`${logPrefix} unable to persist license refusal`);
+  }
   return persisted;
 }
 
@@ -599,10 +576,12 @@ function verifySignedEntitlement(
   if (entitlement.payload.status !== "active") {
     return false;
   }
-  if (!entitlement.payload.expires_at || Date.parse(entitlement.payload.expires_at) <= Date.now()) {
+  if (!entitlement.payload.expires_at || !Number.isFinite(Date.parse(entitlement.payload.expires_at)) ||
+      Date.parse(entitlement.payload.expires_at) <= Date.now()) {
     return false;
   }
-  if (!entitlement.payload.activated_at || Date.parse(entitlement.payload.activated_at) <= 0) {
+  if (!entitlement.payload.activated_at || !Number.isFinite(Date.parse(entitlement.payload.activated_at)) ||
+      Date.parse(entitlement.payload.activated_at) <= 0) {
     return false;
   }
   if (!entitlement.payload.check_after || !Number.isFinite(Date.parse(entitlement.payload.check_after)) ||
@@ -632,25 +611,7 @@ function verifySignedEntitlement(
 }
 
 function normalizeLicenseState(state: LicenseLocalState): LicenseLocalState {
-  const entitlement = state.signed_entitlement;
-  if (
-    verifySignedEntitlement(entitlement) &&
-    (state.status === "active" || state.status === "grace" || state.status === "error")
-  ) {
-    const checkAfterMs = Date.parse(entitlement.payload.check_after);
-    const graceUntilMs = Date.parse(entitlement.payload.grace_until);
-    if (state.status === "active" && checkAfterMs > Date.now()) {
-      return state;
-    }
-    if (graceUntilMs > Date.now()) {
-      return { ...state, status: "grace", error: state.error ?? "license_refresh_due" };
-    }
-    return { ...state, status: "error", error: "offline_grace_expired" };
-  }
-  if (state.status === "active" || state.status === "grace") {
-    return { ...state, status: "needs_activation", error: "invalid_entitlement" };
-  }
-  return state.status ? state : { ...state, status: "needs_activation" };
+  return normalizeStoredLicense(state, verifySignedEntitlement);
 }
 
 function scheduleLicenseRefresh(state: LicenseLocalState = readLicenseState()) {
@@ -662,7 +623,7 @@ function scheduleLicenseRefresh(state: LicenseLocalState = readLicenseState()) {
   const normalized = normalizeLicenseState(state);
   const entitlement = normalized.signed_entitlement;
   if (
-    (normalized.status !== "active" && normalized.status !== "grace") ||
+    !canRefreshLicense(normalized) ||
     !entitlement?.payload?.check_after
   ) {
     return;
@@ -687,7 +648,7 @@ async function refreshLicenseIfDue() {
   const state = normalizeLicenseState(readLicenseState());
   const entitlement = state.signed_entitlement;
   if (
-    (state.status !== "active" && state.status !== "grace") ||
+    !canRefreshLicense(state) ||
     !entitlement?.payload?.check_after
   ) {
     scheduleLicenseRefresh(state);
@@ -701,23 +662,6 @@ async function refreshLicenseIfDue() {
 
   scheduleLicenseRefresh(state);
   return state;
-}
-
-async function postLicenseApi(pathname: string, body: unknown) {
-  const response = await fetch(`${licenseApiUrl}${pathname}`, {
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body)
-  });
-  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-  if (!response.ok) {
-    throw new Error(
-      typeof payload.error === "string" && /^[a-z_]{1,64}$/.test(payload.error) ? payload.error : `license_api_${response.status}`
-    );
-  }
-  return payload;
 }
 
 function sanitizeUsageEvent(event: UsageEvent): UsageEvent {
@@ -817,13 +761,20 @@ function publicLicenseStatus() {
   };
 }
 
-async function activateLicense(input: LicenseActivationInput) {
+// A late offline refresh must never undo a later revocation or a new activation.
+const changeLicense = serializeLicenseChanges();
+
+function activateLicense(input: LicenseActivationInput) {
+  return changeLicense(() => performActivation(input));
+}
+
+async function performActivation(input: LicenseActivationInput) {
   const licenseKey = input.licenseKey?.trim() ?? "";
   if (!licenseKey || licenseKey.length > 512 || /[\r\n\0]/.test(licenseKey)) {
     return { ...normalizeLicenseState(readLicenseState()), error: "invalid_license_key" };
   }
   const machineId = await getOrCreateMachineId();
-  const payload = await postLicenseApi("/v1/licenses/activate", {
+  const payload = await postLicenseApi(licenseApiUrl + "/v1/licenses/activate", {
     license_key: licenseKey,
     machine_id: machineId
   });
@@ -834,34 +785,42 @@ async function activateLicense(input: LicenseActivationInput) {
   return stateFromEntitlement(payload, licenseKey.slice(-6).toUpperCase());
 }
 
-async function refreshLicense() {
+function refreshLicense() {
+  return changeLicense(async () => {
+    const state = await performLicenseRefresh();
+    if (state.status !== "active" && state.status !== "grace" && overlayWindow?.isVisible()) {
+      setFlowTapActive(false);
+      lastFocusSnapshot = null;
+      resetOverlayRenderer();
+      overlayWindow.webContents.send("best-input:license-required", state);
+    }
+    settingsWindow?.webContents.send("best-input:license-status-updated", publicLicenseStatus());
+    return state;
+  });
+}
+
+async function performLicenseRefresh() {
   const current = readLicenseState();
   try {
     const licenseKey = await readStoredLicenseKey();
     if (!licenseKey) {
-      return writeLicenseState({ ...current, status: "needs_activation", error: "missing_license_key" });
+      throw new Error("missing_license_key");
     }
     const machineId = await getOrCreateMachineId();
-    const payload = await postLicenseApi("/v1/licenses/check", {
+    const payload = await postLicenseApi(licenseApiUrl + "/v1/licenses/check", {
       license_key: licenseKey,
       machine_id: machineId
     });
     return stateFromEntitlement(payload, current.license_suffix ?? undefined);
   } catch (error) {
-    const message = error instanceof Error && /^[a-z_]{1,64}$/.test(error.message)
-      ? error.message : "license_check_failed";
-    const nextStatus: LicenseStatus =
-      message === "revoked" ? "revoked" : message === "expired" ? "expired" : "error";
-    const state = normalizeLicenseState(
-      writeLicenseState({ ...current, status: nextStatus, error: message })
-    );
+    const state = writeLicenseState(failedLicenseRefresh(current, error, verifySignedEntitlement));
     scheduleLicenseRefresh(state);
     return state;
   }
 }
 
 async function openBillingCheckout() {
-  const payload = await postLicenseApi("/v1/billing/checkout", {
+  const payload = await postLicenseApi(licenseApiUrl + "/v1/billing/checkout", {
     success_url: "https://nerva.input/checkout/success",
     cancel_url: "https://nerva.input/pricing"
   });
@@ -878,7 +837,7 @@ async function openBillingPortal() {
     return { ok: false, error: "missing_license_key" };
   }
   const machineId = await getOrCreateMachineId();
-  const payload = await postLicenseApi("/v1/billing/portal", {
+  const payload = await postLicenseApi(licenseApiUrl + "/v1/billing/portal", {
     license_key: licenseKey,
     machine_id: machineId,
     return_url: "https://nerva.input/settings"

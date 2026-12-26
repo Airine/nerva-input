@@ -516,8 +516,9 @@ def test_desktop_persists_signed_license_activation_date():
         encoding="utf-8"
     )
 
-    assert "activated_at?: string" in main
-    assert "activated_at?: string | null" in main
+    guard = Path("apps/desktop/electron/licenseGuard.ts").read_text(encoding="utf-8")
+    assert "activated_at?: string" in guard
+    assert "activated_at?: string | null" in guard
     assert "activated_at: state.activated_at" in main
     assert "entitlement?.payload?.activated_at" in main
     assert "Date.parse(entitlement.payload.activated_at)" in main
@@ -545,19 +546,15 @@ def test_desktop_schedules_license_refresh_from_entitlement_check_after():
 
 def test_desktop_offline_entitlement_expires_after_grace_window():
     main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
-    normalize_section = main.split("function normalizeLicenseState", 1)[1].split(
-        "function scheduleLicenseRefresh",
-        1,
-    )[0]
-
-    assert "const checkAfterMs = Date.parse(entitlement.payload.check_after)" in normalize_section
-    assert "const graceUntilMs = Date.parse(entitlement.payload.grace_until)" in normalize_section
-    assert 'state.status === "active"' in normalize_section
-    assert 'status: "grace"' in normalize_section
-    assert '"license_refresh_due"' in normalize_section
-    assert 'error: "offline_grace_expired"' in normalize_section
-    assert "checkAfterMs > Date.now()" in normalize_section
-    assert "graceUntilMs > Date.now()" in normalize_section
+    guard = Path("apps/desktop/electron/licenseGuard.ts").read_text(encoding="utf-8")
+    assert "normalizeStoredLicense(state, verifySignedEntitlement)" in main
+    assert "failedLicenseRefresh(current, error, verifySignedEntitlement)" in main
+    assert "Date.parse(entitlement.payload.check_after)" in guard
+    assert "Date.parse(entitlement.payload.grace_until)" in guard
+    assert "graceUntilMs > now" in guard
+    assert '"offline_grace_expired"' in guard
+    assert '"license_refresh_due"' in guard
+    assert "error instanceof LicenseApiError && error.transient" in guard
 
 
 def test_subscription_rewrite_uses_worker_deepseek_proxy_before_local_byok_fallback():

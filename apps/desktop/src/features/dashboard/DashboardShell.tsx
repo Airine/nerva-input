@@ -256,6 +256,22 @@ function licenseStatusText(status: LicenseState["status"] | undefined) {
   return "需要激活";
 }
 
+function licenseMessageFor(state: LicenseState) {
+  if (state.status === "revoked" || state.status === "expired") return licenseStatusText(state.status);
+  if (state.status === "grace") return "授权服务暂时不可用，正在使用离线宽限期。请稍后联网刷新。";
+  switch (state.error) {
+    case "machine_not_activated": return "这台设备已解绑，请重新激活。";
+    case "machine_limit_reached": return "已达设备上限，请先解绑其他设备。";
+    case "license_not_found": return "找不到许可证，请核对密钥。";
+    case "keychain_unavailable": return "无法读取钥匙串，请解锁后刷新。";
+    case "license_refresh_due": return "正在联网核验许可证。";
+    case "offline_grace_expired": return "离线宽限期已结束，请联网刷新。";
+    case "invalid_entitlement": return "授权凭据无效，请联网重新激活。";
+    case "invalid_license_key": return "请检查许可证密钥。";
+    default: return licenseStatusText(state.status);
+  }
+}
+
 function licenseTone(status: LicenseState["status"] | undefined) {
   if (status === "active" || status === "grace") {
     return "good" as const;
@@ -274,7 +290,7 @@ function LicensePanel() {
       ?.getLicenseStatus?.()
       .then((state) => {
         setLicenseState(state);
-        setLicenseMessage(state.error ?? licenseStatusText(state.status));
+        setLicenseMessage(licenseMessageFor(state));
       })
       .catch(() => {
         setLicenseMessage("许可证状态读取失败");
@@ -285,7 +301,7 @@ function LicensePanel() {
     refreshLicenseState();
     const unsubscribe = bestInput?.onLicenseStatusUpdated?.((state) => {
       setLicenseState(state);
-      setLicenseMessage(state.error ?? licenseStatusText(state.status));
+      setLicenseMessage(licenseMessageFor(state));
     });
     return () => unsubscribe?.();
   }, [bestInput, refreshLicenseState]);
@@ -299,8 +315,8 @@ function LicensePanel() {
         return;
       }
       setLicenseState(state);
-      setLicenseKey("");
-      setLicenseMessage(licenseStatusText(state.status));
+      if (state.status === "active" && !state.error) setLicenseKey("");
+      setLicenseMessage(licenseMessageFor(state));
     } catch {
       setLicenseMessage("激活失败");
     }
@@ -312,7 +328,7 @@ function LicensePanel() {
       const state = await bestInput?.refreshLicense?.();
       if (state) {
         setLicenseState(state);
-        setLicenseMessage(state.error ?? licenseStatusText(state.status));
+        setLicenseMessage(licenseMessageFor(state));
       }
     } catch {
       setLicenseMessage("刷新失败");

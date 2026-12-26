@@ -4,6 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import {
+  canRefreshLicense, failedLicenseRefresh, normalizeStoredLicense, postLicenseApi, serializeLicenseChanges
+} from "./licenseGuard.ts";
 import { readFlowSettings } from "../src/features/flow/settings.ts";
 import {
   checkedSettings, engineRequest, isHTTPS, isTrustedPage, launchEngine, parseReadyLine, writePrivateFile
@@ -112,4 +115,113 @@ test("automatic cloud rewrite requires explicit opt-in even for older stored set
   const enabled = readFlowSettings({ getItem: () => '{"autoRewriteEnabled":true,"autoRewriteDelayMs":1}' });
   assert.equal(enabled.autoRewriteEnabled, true);
   assert.equal(enabled.autoRewriteDelayMs, 500);
+});
+
+const now = Date.parse("2026-01-02T01:00:00Z");
+const signed = {
+  payload: { check_after: "2026-01-02T00:00:00Z", grace_until: "2026-01-15T00:00:00Z" },
+  signature: "fixture"
+};
+const active = {
+  status: "active", plan: "subscription", features: ["deepseek_proxy"], signed_entitlement: signed,
+  grace_until: signed.payload.grace_until, error: null
+};
+const verified = token => token?.signature === signed.signature;
+
+async function failureFrom(fetcher, current = active, at = now) {
+  let failure;
+  try {
+    await postLicenseApi("https://licensing.example.org/check", { machine_id: "fixture" }, fetcher);
+  } catch (error) {
+    failure = error;
+  }
+  assert.ok(failure instanceof Error, "the failed request must reject");
+  return failedLicenseRefresh(current, failure, verified, at);
+}
+
+for (const [status, body, expected, code] of [
+  [403, { status: "revoked" }, "revoked", "revoked"],
+  [403, { status: "expired" }, "expired", "expired"],
+  [403, { error: "machine_not_activated" }, "needs_activation", "machine_not_activated"],
+  [403, { error: "machine_limit_reached" }, "needs_activation", "machine_limit_reached"],
+  [403, { status: "license_not_found" }, "needs_activation", "license_not_found"],
+  [404, { error: "license_not_found" }, "needs_activation", "license_not_found"],
+  [403, { status: "expired", error: "revoked" }, "revoked", "revoked"],
+  [403, { status: "revoked", error: null }, "revoked", "revoked"],
+  [403, { status: "not a safe reason" }, "error", "license_api_403"],
+  [403, { error: "license_offline" }, "error", "license_offline"],
+  [429, {}, "error", "license_api_429"],
+  [302, {}, "error", "license_api_302"]
+]) {
+  test(`HTTP ${status} ${JSON.stringify(body)} invalidates cached entitlements even after restart`, async () => {
+    for (const current of [active, { ...active, status: "grace", error: "license_offline" }]) {
+      const state = await failureFrom(async () => Response.json(body, { status }), current);
+      assert.equal(state.status, expected);
+      assert.equal(state.error, code);
+      assert.equal(state.signed_entitlement, null);
+      assert.deepEqual(state.features, []);
+      assert.equal(state.grace_until, null);
+      const restored = normalizeStoredLicense(JSON.parse(JSON.stringify(state)), verified, now);
+      assert.equal(restored.status, expected);
+      assert.equal(canRefreshLicense(restored), false);
+      assert.notEqual(restored.status, "grace");
+    }
+  });
+}
+
+test("only fetch failures, timeouts and server outages can enter verified, bounded grace", async () => {
+  for (const fetcher of [
+    async () => { throw new TypeError("fetch failed"); },
+    async () => { throw new DOMException("Request timed out", "TimeoutError"); },
+    async () => new Response("Unavailable", { status: 503 }),
+    async () => Response.json({ error: "temporary_failure" }, { status: 500 })
+  ]) {
+    const state = await failureFrom(fetcher);
+    assert.equal(state.status, "grace");
+    assert.equal(normalizeStoredLicense(state, verified, now).status, "grace");
+    assert.equal(normalizeStoredLicense(state, () => false, now).status, "needs_activation");
+    assert.equal((await failureFrom(fetcher, { ...active, signed_entitlement: null })).status, "needs_activation");
+    const deadline = Date.parse(signed.payload.grace_until);
+    assert.equal((await failureFrom(fetcher, active, deadline)).error, "offline_grace_expired");
+    assert.equal(normalizeStoredLicense(state, verified, deadline).status, "error");
+    assert.equal((await failureFrom(fetcher, { status: "revoked" })).status, "revoked");
+  }
+});
+
+test("unreadable responses, legacy error caches and local failures never grant offline use", async () => {
+  for (const status of [200, 401, 403]) {
+    const failed = await failureFrom(async () => new Response("not json", { status }));
+    assert.equal(failed.status, "error");
+    assert.equal(failed.signed_entitlement, null);
+  }
+  for (const error of ["license_api_403", "license_check_failed", "license_offline", "machine_not_activated"]) {
+    const legacy = normalizeStoredLicense({ ...active, status: "error", error }, verified, now);
+    assert.equal(legacy.signed_entitlement, null);
+    assert.notEqual(legacy.status, "grace");
+  }
+  const due = normalizeStoredLicense(active, verified, now);
+  assert.equal(due.status, "error");
+  assert.equal(due.error, "license_refresh_due");
+  assert.ok(canRefreshLicense(due));
+  assert.equal(normalizeStoredLicense(active, verified, now - 7_200_000).status, "active");
+  for (const error of [new Error("invalid_entitlement"), new TypeError("local error"), new Error("keychain_unavailable")]) {
+    const state = failedLicenseRefresh(active, error, verified, now);
+    assert.equal(state.signed_entitlement, null);
+    assert.notEqual(state.status, "grace");
+  }
+});
+
+test("license changes run serially even when an earlier activation fails", async () => {
+  const change = serializeLicenseChanges();
+  const events = [];
+  const first = change(async () => {
+    events.push("start");
+    await new Promise(resolve => setImmediate(resolve));
+    events.push("failed");
+    throw new Error("failed");
+  });
+  const second = change(async () => events.push("refresh"));
+  await assert.rejects(first);
+  await second;
+  assert.deepEqual(events, ["start", "failed", "refresh"]);
 });
