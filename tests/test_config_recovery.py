@@ -50,3 +50,25 @@ def test_bad_serve_config_fails_before_binding(option, capsys):
     output = capsys.readouterr()
     assert "listening" not in output.out
     assert "127.0.0.1" in output.err
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory permissions")
+def test_init_repairs_existing_directory_mode_without_replacing_settings():
+    config, _ = init_app_home()
+    config.write_text("# preserved\n")
+    config.parent.chmod(0o755)
+    init_app_home()
+    assert config.parent.stat().st_mode & 0o777 == 0o700
+    assert config.read_text() == "# preserved\n"
+
+
+def test_init_rejects_a_symlinked_configuration_directory(tmp_path):
+    home = Path(os.environ["BIM_HOME"])
+    other = tmp_path / "other"
+    other.mkdir()
+    before = other.stat().st_mode
+    home.symlink_to(other, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        init_app_home()
+    assert other.stat().st_mode == before
+    assert not list(other.iterdir())

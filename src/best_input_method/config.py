@@ -92,7 +92,17 @@ def load_app_environment() -> None:
 
 def init_app_home(overwrite: bool = False) -> tuple[Path, Path]:
     home = app_home()
+    if home.is_symlink():
+        raise ValueError("Refusing to initialize a symlinked configuration directory.")
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # mkdir(exist_ok=True) leaves legacy directory permissions unchanged.
+    # Change the opened directory itself, never a symlink target.
+    if os.name == "posix":
+        directory = os.open(home, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+        try:
+            os.fchmod(directory, 0o700)
+        finally:
+            os.close(directory)
     config = home / CONFIG_FILE_NAME
     env = home / ENV_FILE_NAME
 
