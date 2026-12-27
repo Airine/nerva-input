@@ -1,0 +1,19 @@
+# Nerva Input engineering vocabulary, layered on the stock Luna Pinyin dictionary.
+---
+name: nerva_pinyin
+version: "1"
+sort: by_weight
+use_preset_vocabulary: true
+import_tables:
+  - luna_pinyin
+...
+優先嘗試	you xian chang shi	80000
+接入成本	jie ru cheng ben	80000
+性能優化	xing neng you hua	80000
+代碼審查	dai ma shen cha	80000
+輸入法	shu ru fa	80000
+候選詞	hou xuan ci	80000
+錯誤處理	cuo wu chu li	80000
+單元測試	dan yuan ce shi	80000
+開源協議	kai yuan xie yi	80000
+版本控制	ban ben kong zhi	80000

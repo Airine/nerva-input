@@ -1,7 +1,15 @@
+import AppKit
 import XCTest
 @testable import BestInputBridge
 
 final class BridgePayloadTests: XCTestCase {
+    func testTemporaryPasteItemCarriesBothPrivacyHintsWithoutTouchingTheSystemClipboard() throws {
+        let item = try CommitProtection.temporaryItem("测试 example")
+        XCTAssertEqual(item.string(forType: .string), "测试 example")
+        XCTAssertNotNil(item.data(forType: .init("org.nspasteboard.TransientType")))
+        XCTAssertNotNil(item.data(forType: .init("org.nspasteboard.ConcealedType")))
+    }
+
     func testCommitRequestDecodesPIDAndText() throws {
         let data = Data("""
         {"pid":42,"text":"你好 baseline"}
@@ -11,7 +19,7 @@ final class BridgePayloadTests: XCTestCase {
 
         XCTAssertEqual(request.pid, 42)
         XCTAssertEqual(request.text, "你好 baseline")
-        XCTAssertFalse(request.restoreClipboard)
+        XCTAssertTrue(request.restoreClipboard)
     }
 
     func testCommitRequestDecodesClipboardRestoreFlag() throws {
@@ -68,5 +76,18 @@ final class BridgePayloadTests: XCTestCase {
         XCTAssertEqual(object?["ok"] as? Bool, true)
         XCTAssertEqual(object?["method"] as? String, "paste_shortcut")
         XCTAssertEqual(object?["detail"] as? String, "no_focused_element")
+    }
+
+    func testCommitOnlyAcceptsTheOriginalNonSecureTarget() {
+        XCTAssertFalse(CommitProtection.validTarget(expected: nil, current: 42, secure: false))
+        XCTAssertFalse(CommitProtection.validTarget(expected: 42, current: nil, secure: false))
+        XCTAssertFalse(CommitProtection.validTarget(expected: 42, current: 43, secure: false))
+        XCTAssertFalse(CommitProtection.validTarget(expected: 42, current: 42, secure: true))
+        XCTAssertTrue(CommitProtection.validTarget(expected: 42, current: 42, secure: false))
+    }
+
+    func testClipboardRestorationRespectsConcurrentUserCopy() {
+        XCTAssertTrue(CommitProtection.mayRestore(ownChange: 21, latestChange: 21))
+        XCTAssertFalse(CommitProtection.mayRestore(ownChange: 21, latestChange: 22))
     }
 }

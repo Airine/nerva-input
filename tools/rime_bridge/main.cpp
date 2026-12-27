@@ -1,10 +1,12 @@
 #include <rime_api.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -88,7 +90,7 @@ fs::path default_user_dir() {
   if (!home.empty()) {
     return fs::path(home) / "Library" / "Application Support" / "best-input-method" / "rime";
   }
-  return fs::temp_directory_path() / "best-input-method-rime";
+  throw std::runtime_error("Set HOME or BEST_INPUT_METHOD_RIME_USER_DATA_DIR.");
 }
 
 fs::path find_shared_data_dir(const char* argv0) {
@@ -125,7 +127,7 @@ int max_candidates() {
     return 9;
   }
   try {
-    return std::max(1, std::stoi(configured));
+    return std::clamp(std::stoi(configured), 1, 9);
   } catch (...) {
     return 9;
   }
@@ -140,55 +142,84 @@ void configure_traits(
   traits.user_data_dir = user_dir.c_str();
   traits.distribution_name = "Best Input Method";
   traits.distribution_code_name = "best_input_method";
-  traits.distribution_version = "0.1.0";
+  traits.distribution_version = "0.1.1";
   traits.app_name = "rime.best_input_method";
   traits.min_log_level = 2;
   traits.log_dir = "";
 }
 
-std::vector<std::string> collect_candidates(RimeApi* api, RimeSessionId session, int limit) {
+void append_commit(RimeApi* api, RimeSessionId session, std::string& prefix) {
+  RimeCommit commit{};
+  RIME_STRUCT_INIT(RimeCommit, commit);
+  if (api->get_commit(session, &commit)) {
+    if (commit.text) {
+      prefix.append(commit.text);
+    }
+    api->free_commit(&commit);
+  }
+}
+
+std::vector<std::string> collect_candidates(
+    RimeApi* api, RimeSessionId session, int limit, std::string prefix) {
+  // A punctuation key can commit the first clause before the next menu appears.
+  append_commit(api, session, prefix);
   std::vector<std::string> candidates;
-  RimeContext context;
-  std::memset(&context, 0, sizeof(context));
+  RimeContext context{};
   RIME_STRUCT_INIT(RimeContext, context);
   if (api->get_context(session, &context)) {
     for (int i = 0; i < context.menu.num_candidates && static_cast<int>(candidates.size()) < limit; ++i) {
       if (context.menu.candidates[i].text) {
-        candidates.emplace_back(context.menu.candidates[i].text);
+        candidates.emplace_back(prefix + context.menu.candidates[i].text);
       }
     }
     api->free_context(&context);
   }
 
-  if (!candidates.empty() || !RIME_API_AVAILABLE(api, candidate_list_begin)) {
-    return candidates;
-  }
-
-  RimeCandidateListIterator iterator;
-  std::memset(&iterator, 0, sizeof(iterator));
-  if (!api->candidate_list_begin(session, &iterator)) {
-    return candidates;
-  }
-  do {
-    if (iterator.candidate.text) {
-      candidates.emplace_back(iterator.candidate.text);
+  if (candidates.empty() && RIME_API_AVAILABLE(api, candidate_list_begin)) {
+    RimeCandidateListIterator iterator{};
+    if (api->candidate_list_begin(session, &iterator)) {
+      while (static_cast<int>(candidates.size()) < limit && api->candidate_list_next(&iterator)) {
+        if (iterator.candidate.text) {
+          candidates.emplace_back(prefix + iterator.candidate.text);
+        }
+      }
+      api->candidate_list_end(&iterator);
     }
-  } while (static_cast<int>(candidates.size()) < limit && api->candidate_list_next(&iterator));
-  api->candidate_list_end(&iterator);
+  }
+  if (candidates.empty() && !prefix.empty()) {
+    candidates.push_back(prefix);
+  }
   return candidates;
 }
 
 int run_bridge(int argc, char** argv) {
   if (argc < 2) {
-    std::cerr << "usage: best-input-rime-bridge <pinyin> [schema_id]\n";
+    std::cerr << "usage: best-input-rime-bridge <pinyin|--stdin> [schema_id]\n";
     return 64;
   }
 
-  const std::string input = argv[1];
-  const std::string schema_id = argc >= 3 ? argv[2] : env_or_empty("BEST_INPUT_METHOD_RIME_SCHEMA");
+  std::string input = argv[1];
+  if (input == "--stdin") {
+    if (!std::getline(std::cin, input) || input.size() > 8192 ||
+        input.find('\0') != std::string::npos) {
+      std::cerr << "invalid bridge input\n";
+      return 64;
+    }
+  }
+  // This bridge accepts printable ASCII pinyin. Keep braces and other literal
+  // text intact rather than passing it through the schema's hotkey machinery.
+  if (input.find_first_of("{}") != std::string::npos ||
+      std::any_of(input.begin(), input.end(), [](unsigned char ch) { return ch < 32 || ch > 126; })) {
+    print_candidates({input});
+    return 0;
+  }
+  std::string schema_id = argc >= 3 ? argv[2] : env_or_empty("BEST_INPUT_METHOD_RIME_SCHEMA");
+  if (schema_id.empty()) {
+    schema_id = "luna_pinyin_simp";
+  }
   fs::path shared_dir = find_shared_data_dir(argv[0]);
   fs::path user_dir = default_user_dir();
-  if (shared_dir.empty()) {
+  if (shared_dir.empty() || !fs::is_directory(shared_dir)) {
     std::cerr << "Rime shared data dir not found. Set BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR.\n";
     return 65;
   }
@@ -208,7 +239,9 @@ int run_bridge(int argc, char** argv) {
   api->setup(&traits);
   api->initialize(&traits);
 
-  if (env_or_empty("BEST_INPUT_METHOD_RIME_DEPLOY") == "1") {
+  const auto deployment = env_or_empty("BEST_INPUT_METHOD_RIME_DEPLOY");
+  if (deployment == "1" || (deployment.empty() &&
+      !fs::exists(user_dir / "build" / (schema_id + ".schema.yaml")))) {
     api->start_maintenance(True);
     api->join_maintenance_thread();
   }
@@ -220,21 +253,38 @@ int run_bridge(int argc, char** argv) {
     return 67;
   }
 
-  if (!schema_id.empty() && RIME_API_AVAILABLE(api, select_schema)) {
-    api->select_schema(session, schema_id.c_str());
+  if (!RIME_API_AVAILABLE(api, select_schema) || !api->select_schema(session, schema_id.c_str())) {
+    api->destroy_session(session);
+    api->finalize();
+    std::cerr << "Rime schema unavailable. Check shared data and deploy the schema.\n";
+    return 69;
   }
   if (RIME_API_AVAILABLE(api, set_option)) {
     api->set_option(session, "ascii_mode", False);
   }
 
-  if (!api->simulate_key_sequence(session, input.c_str())) {
-    api->destroy_session(session);
-    api->finalize();
-    std::cerr << "simulate_key_sequence failed for input: " << input << "\n";
-    return 68;
+  std::string prefix;
+  for (char ch : input) {
+    if (std::strchr(",.?!;:", ch)) {
+      // In some schemas '.' pages the menu. Text punctuation must instead
+      // commit the current selection and keep the original literal mark.
+      api->commit_composition(session);
+      append_commit(api, session, prefix);
+      prefix.push_back(ch);
+      continue;
+    }
+    if (!api->process_key(session, static_cast<unsigned char>(ch), 0)) {
+      // No client is available here to accept an unhandled keystroke. Preserve
+      // the entire literal input instead of returning a truncated candidate.
+      print_candidates({input});
+      api->destroy_session(session);
+      api->finalize();
+      return 0;
+    }
+    append_commit(api, session, prefix);
   }
 
-  print_candidates(collect_candidates(api, session, max_candidates()));
+  print_candidates(collect_candidates(api, session, max_candidates(), prefix));
 
   api->destroy_session(session);
   api->finalize();

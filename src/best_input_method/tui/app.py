@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 import os
 import subprocess
@@ -148,6 +149,7 @@ class BestInputApp(App):
             else os.environ.get("BEST_INPUT_METHOD_TMUX_ENTER", "0").lower()
             in {"1", "true", "yes", "on"}
         )
+        self._revision = 0
         self.current_raw = ""
         self.current_candidates: list[Candidate] = []
         self.current_rewrites: list[str] = []
@@ -161,16 +163,17 @@ class BestInputApp(App):
         yield Header()
         yield CopyModeInput(placeholder="Use boundary spaces, e.g. wozaixie code review", id="raw-input")
         with Horizontal(id="main"):
-            yield Static("Candidates will appear here.", id="candidates", classes="panel")
+            yield Static("Candidates will appear here.", id="candidates", classes="panel", markup=False)
             yield Static(
                 "Rewrite candidates will appear here. Ctrl+R rewrites; "
                 "Ctrl+G then 1..9 copies candidates; Ctrl+O then 1..9 copies rewrites.",
                 id="rewrite",
                 classes="panel",
+                markup=False,
             )
         with Horizontal(id="status-row"):
-            yield Static("Baseline comparison will appear here.", id="baseline")
-            yield Static(self._initial_model_status(), id="model")
+            yield Static("Baseline comparison will appear here.", id="baseline", markup=False)
+            yield Static(self._initial_model_status(), id="model", markup=False)
         yield Footer()
 
     def on_mount(self) -> None:
@@ -244,7 +247,13 @@ class BestInputApp(App):
         return True
 
     def _render_candidates(self, raw: str) -> None:
+        self._revision += 1
+        self.pending_copy_target = None
+        self._clear_pending_tmux_send()
         self.current_raw = raw
+        self.current_rewrites = []
+        self.query_one("#rewrite", Static).update("Ctrl+R to rewrite the current candidate.")
+        self.query_one("#model", Static).update(self._initial_model_status())
         candidates_widget = self.query_one("#candidates", Static)
         baseline_widget = self.query_one("#baseline", Static)
 
@@ -255,10 +264,27 @@ class BestInputApp(App):
             baseline_widget.update(self.baseline_runtime.status)
             return
 
-        self.current_rewrites = []
-        self.current_candidates = self.engine.decode(raw)
-        candidates_widget.update(self._format_candidates(self.current_candidates))
-        baseline_widget.update(self._format_baseline(raw))
+        self.current_candidates = []
+        candidates_widget.update("Decoding…")
+        baseline_widget.update(self.baseline_runtime.status)
+        if self.baseline_runtime.name == "rime":
+            self.run_worker(self._decode_async(raw, self._revision), group="decode", exclusive=True)
+        else:
+            self._apply_decode(self.engine.decode(raw), self._format_baseline(raw))
+
+    async def _decode_async(self, raw: str, revision: int) -> None:
+        await asyncio.sleep(0.04)
+        try:
+            candidates = await asyncio.to_thread(self.engine.decode, raw)
+        except Exception:
+            candidates = [Candidate(text=raw)]
+        if revision == self._revision:
+            self._apply_decode(candidates, self.baseline_runtime.status)
+
+    def _apply_decode(self, candidates: list[Candidate], status: str) -> None:
+        self.current_candidates = candidates
+        self.query_one("#candidates", Static).update(self._format_candidates(candidates))
+        self.query_one("#baseline", Static).update(status)
 
     def action_rerank(self) -> None:
         model_widget = self.query_one("#model", Static)
@@ -266,6 +292,16 @@ class BestInputApp(App):
             model_widget.update("DeepSeek rerank skipped: no current input.")
             return
 
+        self._revision += 1
+        self.current_rewrites = []
+        self.query_one("#rewrite", Static).update("Ctrl+R to rewrite the current candidate.")
+        model_widget.update("Reranking…")
+        self.run_worker(self._rerank_async(self._revision), group="model", exclusive=True)
+
+    async def _rerank_async(self, revision: int) -> None:
+        if revision != self._revision:
+            return
+        model_widget = self.query_one("#model", Static)
         protected_spans = [
             span
             for candidate in self.current_candidates
@@ -273,35 +309,52 @@ class BestInputApp(App):
             if span.protected
         ]
         try:
-            candidates, status = self.reranker(
+            candidates, status = await asyncio.to_thread(
+                self.reranker,
                 self.current_raw,
                 self.current_candidates,
                 protected_spans,
             )
-        except Exception as exc:
-            model_widget.update(f"DeepSeek rerank failed: {exc}")
+        except Exception:
+            if revision == self._revision:
+                model_widget.update("DeepSeek rerank failed. Local candidates are available.")
             return
-
+        if revision != self._revision:
+            return
         self.current_candidates = candidates
         self.query_one("#candidates", Static).update(self._format_candidates(candidates))
         model_widget.update(status)
 
     def action_rewrite(self) -> None:
         rewrite_widget = self.query_one("#rewrite", Static)
-        if not self.current_raw.strip() and not self.current_candidates:
+        if not self.current_candidates:
             rewrite_widget.update("Rewrite skipped: no text.")
             return
 
-        text = self.current_candidates[0].text if self.current_candidates else self.current_raw
-        try:
-            rewrites = self.rewrite_provider(text)
-        except Exception as exc:
-            rewrite_widget.update(f"Rewrite failed: {exc}")
-            return
+        text = self.current_candidates[0].text
+        self._revision += 1
+        self.current_rewrites = []
+        rewrite_widget.update("Rewriting…")
+        self.run_worker(self._rewrite_async(text, self._revision), group="model", exclusive=True)
 
+    async def _rewrite_async(self, text: str, revision: int) -> None:
+        if revision != self._revision:
+            return
+        rewrite_widget = self.query_one("#rewrite", Static)
+        try:
+            rewrites = await asyncio.to_thread(self.rewrite_provider, text)
+        except Exception:
+            if revision == self._revision:
+                rewrite_widget.update("Rewrite failed. Check model settings and retry.")
+            return
+        if revision != self._revision:
+            return
         if not rewrites:
-            self.current_rewrites = []
-            rewrite_widget.update("Rewrite disabled: DEEPSEEK_API_KEY is not configured.")
+            rewrite_widget.update(
+                "No usable rewrites. Local candidates are available."
+                if self.deepseek_client.is_configured
+                else "Rewrite disabled: DEEPSEEK_API_KEY is not configured."
+            )
             return
 
         self.current_rewrites = rewrites
@@ -325,7 +378,9 @@ class BestInputApp(App):
 
         if 0 <= candidate_index < len(self.current_candidates):
             candidate = self.current_candidates[candidate_index]
+            self._revision += 1
             self.current_candidates = [candidate]
+            self.current_rewrites = []
             copy_status = self._copy_to_system_clipboard(candidate.text)
             self.query_one("#candidates", Static).update(
                 self._format_candidates(self.current_candidates)
@@ -341,7 +396,9 @@ class BestInputApp(App):
 
         if 0 <= candidate_index < len(self.current_rewrites):
             candidate = Candidate(text=self.current_rewrites[candidate_index], source="rewrite")
+            self._revision += 1
             self.current_candidates = [candidate]
+            self.current_rewrites = []
             copy_status = self._copy_to_system_clipboard(candidate.text)
             self.query_one("#candidates", Static).update(
                 self._format_candidates(self.current_candidates)
@@ -373,10 +430,10 @@ class BestInputApp(App):
             current_pane_id = self.tmux_gateway.current_pane_id()
             panes = self.tmux_gateway.list_panes()
             other_panes = self.tmux_gateway.other_panes(panes, current_pane_id)
-        except Exception as exc:
+        except Exception:
             copy_status = self._copy_to_system_clipboard(text)
             self.query_one("#model", Static).update(
-                f"tmux unavailable; copied {label} -> {copy_status}\n{exc}"
+                f"tmux unavailable; copied {label} -> {copy_status}"
             )
             return
 
@@ -399,7 +456,7 @@ class BestInputApp(App):
 
     def _copy_to_system_clipboard(self, text: str) -> str:
         self.copy_to_clipboard(text)
-        if sys.platform != "darwin":
+        if self.is_headless or sys.platform != "darwin":
             return "terminal clipboard"
         try:
             subprocess.run(["pbcopy"], input=text, text=True, check=True, timeout=1.0)
@@ -431,10 +488,10 @@ class BestInputApp(App):
                 text,
                 send_enter=self.tmux_send_enter,
             )
-        except Exception as exc:
+        except Exception:
             copy_status = self._copy_to_system_clipboard(text)
             self.query_one("#model", Static).update(
-                f"tmux send failed; copied {label} -> {copy_status}\n{exc}"
+                f"tmux send failed; copied {label} -> {copy_status}"
             )
             return
 

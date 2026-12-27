@@ -1,6 +1,8 @@
 from best_input_method.core.models import Span, SpanKind
 
 
+SENTENCE_MARKS = ",.?!;:，。？！；：、…"
+
 _PINYIN_SYLLABLES = frozenset(
     {
         "a",
@@ -422,6 +424,16 @@ class EnglishLexicon:
     def default(cls) -> "EnglishLexicon":
         return cls(
             {
+                "github",
+                "openai",
+                "python",
+                "nerva input",
+                "swift",
+                "swiftui",
+                "typescript",
+                "javascript",
+                "macos",
+                "xcode",
                 "code review",
                 "pull request",
                 "claude code",
@@ -448,9 +460,17 @@ class EnglishLexicon:
             }
         )
 
+    def contains_joined_phrase(self, token: str) -> bool:
+        # Without a word boundary we cannot know where to split bilingual input.
+        # Preserve the original string instead of feeding a technical phrase to Rime.
+        return any(
+            " " in phrase and phrase.replace(" ", "") in token.lower()
+            for phrase in self.phrases
+        )
+
     def find_matches(self, raw: str) -> list[Span]:
         tokens = self._tokens(raw)
-        token_texts = [token[0].lower() for token in tokens]
+        token_texts = [token[0].rstrip(SENTENCE_MARKS).lower() for token in tokens]
         all_matches: list[Span] = []
         for phrase in self.phrases:
             phrase_tokens = phrase.lower().split()
@@ -461,13 +481,14 @@ class EnglishLexicon:
                     continue
                 start = tokens[index][1]
                 end = tokens[index + len(phrase_tokens) - 1][2]
+                original = " ".join(token[0] for token in tokens[index:index + len(phrase_tokens)])
                 all_matches.append(
                     Span(
-                        raw=phrase,
+                        raw=original,
                         start=start,
                         end=end,
                         kind=SpanKind.ENGLISH,
-                        candidates=[phrase],
+                        candidates=[original],
                         protected=True,
                     )
                 )
@@ -489,12 +510,13 @@ class EnglishLexicon:
     def _unknown_english_token_matches(
         self, tokens: list[tuple[str, int, int]]
     ) -> list[Span]:
-        if len(tokens) < 2:
-            return []
-
         matches: list[Span] = []
         for token, start, end in tokens:
-            if not self._looks_like_unknown_english(token):
+            word = token.rstrip(SENTENCE_MARKS)
+            # A terminal period belongs to the sentence. Preserve internal dots
+            # in URLs/filenames and treat brace-delimited input as literal text.
+            literal = not word or any(mark in word for mark in "@/_.-+:{}")
+            if not literal and ((len(tokens) < 2 and word == token) or not self._looks_like_unknown_english(word)):
                 continue
             matches.append(
                 Span(

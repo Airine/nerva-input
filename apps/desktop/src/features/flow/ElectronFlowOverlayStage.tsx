@@ -78,12 +78,16 @@ function applyFlowPlacement(placement: FlowPlacement, setFlowEdge: (edge: "top" 
 }
 
 export function ElectronFlowOverlayStage() {
+  const [autoRewriteEnabled, setAutoRewriteEnabled] = useState(false);
   const [autoRewriteDelayMs, setAutoRewriteDelayMs] = useState(defaultAutoRewriteDelayMs);
   const [flowNotice, setFlowNotice] = useState<string | null>(null);
 
   const commitText = useCallback(async (text: string) => {
     const result = await window.bestInput?.commitText(text);
     if (!result?.ok) {
+      setFlowNotice(result?.error === "target_changed"
+        ? "输入目标已更改，未提交。请按 Option + Space 关闭后重新打开。"
+        : "未能提交，已保留输入。请确认权限和光标位置。");
       throw new Error(result?.error ?? "commit_failed");
     }
   }, []);
@@ -93,6 +97,7 @@ export function ElectronFlowOverlayStage() {
   }, []);
 
   const flow = useFlowSession({
+    autoRewrite: autoRewriteEnabled,
     autoRewriteDelayMs,
     initialEdge: "bottom",
     onCommitText: commitText,
@@ -105,7 +110,9 @@ export function ElectronFlowOverlayStage() {
 
   useEffect(() => {
     const refreshSettings = () => {
-      setAutoRewriteDelayMs(readFlowSettings(window.localStorage).autoRewriteDelayMs);
+      const settings = readFlowSettings(window.localStorage);
+      setAutoRewriteEnabled(settings.autoRewriteEnabled);
+      setAutoRewriteDelayMs(settings.autoRewriteDelayMs);
     };
 
     const onStorage = (event: StorageEvent) => {
@@ -166,6 +173,7 @@ export function ElectronFlowOverlayStage() {
 
   useEffect(() => {
     return window.bestInput?.onFlowReset?.(() => {
+      setFlowNotice(null);
       resetFlowSession();
     });
   }, [resetFlowSession]);
@@ -190,6 +198,11 @@ export function ElectronFlowOverlayStage() {
 
   useEffect(() => {
     return window.bestInput?.onFlowStatus?.((event) => {
+      if (event.detail === "target_unavailable" || event.detail === "accessibility_permission_required") {
+        setFlowNotice(event.detail === "target_unavailable"
+          ? "请在普通文本框中打开 Flow Bar" : "请先在系统设置中允许辅助功能");
+        return;
+      }
       if (
         event.inputMonitoringGranted === false ||
         event.detail === "input_monitoring_permission_required"

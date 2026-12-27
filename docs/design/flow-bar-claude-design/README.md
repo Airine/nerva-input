@@ -4,7 +4,7 @@ This directory archives the Claude Design prototype for the Best Input Flow Bar 
 
 ## Source
 
-- Imported from: `/Users/aaron/Downloads/Best Input Method.zip`
+- Imported from: `~/Downloads/Best Input Method.zip`
 - Imported on: 2026-06-05
 - Related design doc: `docs/plans/2026-06-05-flow-bar-input-design.md`
 - Related implementation plan: `docs/plans/2026-06-05-flow-bar-input-implementation.md`

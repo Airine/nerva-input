@@ -64,6 +64,8 @@ type DashboardWindow = Window & {
       model?: string;
     }): Promise<DeepSeekConfig>;
     getLicenseStatus?(): Promise<LicenseState>;
+    takeActivationPrefill?(): Promise<string | null>;
+    onActivationPrefillAvailable?(callback: () => void): () => void;
     activateLicense?(input: { licenseKey?: string }): Promise<LicenseState>;
     refreshLicense?(): Promise<LicenseState>;
     openBillingCheckout?(): Promise<{ ok: boolean; url?: string; error?: string | null }>;
@@ -256,6 +258,22 @@ function licenseStatusText(status: LicenseState["status"] | undefined) {
   return "需要激活";
 }
 
+function licenseMessageFor(state: LicenseState) {
+  if (state.status === "revoked" || state.status === "expired") return licenseStatusText(state.status);
+  if (state.status === "grace") return "授权服务暂时不可用，正在使用离线宽限期。请稍后联网刷新。";
+  switch (state.error) {
+    case "machine_not_activated": return "这台设备已解绑，请重新激活。";
+    case "machine_limit_reached": return "已达设备上限，请先解绑其他设备。";
+    case "license_not_found": return "找不到许可证，请核对密钥。";
+    case "keychain_unavailable": return "无法读取钥匙串，请解锁后刷新。";
+    case "license_refresh_due": return "正在联网核验许可证。";
+    case "offline_grace_expired": return "离线宽限期已结束，请联网刷新。";
+    case "invalid_entitlement": return "授权凭据无效，请联网重新激活。";
+    case "invalid_license_key": return "请检查许可证密钥。";
+    default: return licenseStatusText(state.status);
+  }
+}
+
 function licenseTone(status: LicenseState["status"] | undefined) {
   if (status === "active" || status === "grace") {
     return "good" as const;
@@ -266,6 +284,7 @@ function licenseTone(status: LicenseState["status"] | undefined) {
 function LicensePanel() {
   const [licenseState, setLicenseState] = useState<LicenseState | null>(null);
   const [licenseKey, setLicenseKey] = useState("");
+  const [linkKey, setLinkKey] = useState("");
   const [licenseMessage, setLicenseMessage] = useState("读取许可证状态中");
   const bestInput = typeof window === "undefined" ? undefined : (window as DashboardWindow).bestInput;
 
@@ -274,7 +293,7 @@ function LicensePanel() {
       ?.getLicenseStatus?.()
       .then((state) => {
         setLicenseState(state);
-        setLicenseMessage(state.error ?? licenseStatusText(state.status));
+        setLicenseMessage(licenseMessageFor(state));
       })
       .catch(() => {
         setLicenseMessage("许可证状态读取失败");
@@ -285,22 +304,35 @@ function LicensePanel() {
     refreshLicenseState();
     const unsubscribe = bestInput?.onLicenseStatusUpdated?.((state) => {
       setLicenseState(state);
-      setLicenseMessage(state.error ?? licenseStatusText(state.status));
+      setLicenseMessage(licenseMessageFor(state));
     });
-    return () => unsubscribe?.();
+    const loadPrefill = () => {
+      void bestInput?.takeActivationPrefill?.()
+        .then(key => { if (key) setLinkKey(current => current || key); })
+        .catch(() => setLicenseMessage("无法读取激活链接，请手动输入密钥。"));
+    };
+    const stopPrefill = bestInput?.onActivationPrefillAvailable?.(loadPrefill);
+    loadPrefill();
+    return () => {
+      unsubscribe?.();
+      stopPrefill?.();
+    };
   }, [bestInput, refreshLicenseState]);
 
   const activateLicense = async () => {
     setLicenseMessage("激活许可证中");
     try {
-      const state = await bestInput?.activateLicense?.({ licenseKey });
+      const state = await bestInput?.activateLicense?.({ licenseKey: licenseKey || linkKey });
       if (!state) {
         setLicenseMessage("当前运行环境不支持激活");
         return;
       }
       setLicenseState(state);
-      setLicenseKey("");
-      setLicenseMessage(licenseStatusText(state.status));
+      if (state.status === "active" && !state.error) {
+        setLicenseKey("");
+        setLinkKey("");
+      }
+      setLicenseMessage(licenseMessageFor(state));
     } catch {
       setLicenseMessage("激活失败");
     }
@@ -312,7 +344,7 @@ function LicensePanel() {
       const state = await bestInput?.refreshLicense?.();
       if (state) {
         setLicenseState(state);
-        setLicenseMessage(state.error ?? licenseStatusText(state.status));
+        setLicenseMessage(licenseMessageFor(state));
       }
     } catch {
       setLicenseMessage("刷新失败");
@@ -357,11 +389,17 @@ function LicensePanel() {
           <input
             autoComplete="off"
             className="rounded-md border border-white/10 bg-white/[0.06] px-3 py-2 font-mono text-sm text-white outline-none placeholder:text-white/[0.28] focus:border-white/25"
-            onChange={(event) => setLicenseKey(event.target.value)}
+            onChange={(event) => { setLinkKey(""); setLicenseKey(event.target.value); }}
             placeholder="NERVA-..."
             type="password"
-            value={licenseKey}
+            value={licenseKey || linkKey}
           />
+          {linkKey && !licenseKey ? (
+            <span className="text-xs text-amber-200">
+              已从链接填入密钥。确认来源后再点按“激活许可证”，激活成功后会替换当前授权。
+              <button type="button" className="ml-2 underline" onClick={() => setLinkKey("")}>清除</button>
+            </span>
+          ) : null}
         </label>
         <div className="flex flex-wrap gap-2">
           <button
@@ -465,6 +503,7 @@ function OverviewView() {
 }
 
 function SettingsView() {
+  const [autoRewriteEnabled, setAutoRewriteEnabled] = useState(false);
   const [autoRewriteDelayMs, setAutoRewriteDelayMs] = useState(defaultAutoRewriteDelayMs);
   const [deepSeekConfig, setDeepSeekConfig] = useState<DeepSeekConfig | null>(null);
   const [deepSeekApiKey, setDeepSeekApiKey] = useState("");
@@ -473,7 +512,9 @@ function SettingsView() {
   const [deepSeekStatus, setDeepSeekStatus] = useState("读取配置中");
 
   useEffect(() => {
-    setAutoRewriteDelayMs(readFlowSettings(window.localStorage).autoRewriteDelayMs);
+    const settings = readFlowSettings(window.localStorage);
+    setAutoRewriteEnabled(settings.autoRewriteEnabled);
+    setAutoRewriteDelayMs(settings.autoRewriteDelayMs);
     const bestInput = (window as DashboardWindow).bestInput;
     void bestInput
       ?.getDeepSeekConfig?.()
@@ -489,7 +530,7 @@ function SettingsView() {
   }, []);
 
   const updateAutoRewriteDelay = (value: number) => {
-    const nextSettings = { autoRewriteDelayMs: value };
+    const nextSettings = { autoRewriteEnabled, autoRewriteDelayMs: value };
     setAutoRewriteDelayMs(value);
     writeFlowSettings(nextSettings, window.localStorage);
   };
@@ -545,13 +586,31 @@ function SettingsView() {
         <div className="grid gap-3 text-sm">
           <div className="flex items-center justify-between"><span className="text-white/[0.55]">Pinyin baseline</span><StatusPill text="Rime" tone="good" /></div>
           <div className="flex items-center justify-between"><span className="text-white/[0.55]">Rewrite model</span><StatusPill text="DeepSeek V4 Flash" tone={deepSeekConfig?.apiKeyConfigured ? "good" : "neutral"} /></div>
-          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Auto rewrite</span><StatusPill text={formatDelaySeconds(autoRewriteDelayMs)} tone="good" /></div>
-          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Engine endpoint</span><span className="font-mono text-xs text-white/[0.45]">127.0.0.1:8765</span></div>
+          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Auto rewrite</span><StatusPill text={autoRewriteEnabled ? formatDelaySeconds(autoRewriteDelayMs) : "已关闭"} tone={autoRewriteEnabled ? "good" : "neutral"} /></div>
+          <div className="flex items-center justify-between"><span className="text-white/[0.55]">Engine endpoint</span><span className="font-mono text-xs text-white/[0.45]">仅本机 · 随机端口</span></div>
         </div>
       </ShellPanel>
 
       <ShellPanel title="Flow">
         <div className="grid gap-4">
+          <label className="flex cursor-pointer items-start gap-3 text-sm text-white/80">
+            <input
+              checked={autoRewriteEnabled}
+              className="mt-1 accent-emerald-300"
+              onChange={(event) => {
+                const enabled = event.target.checked;
+                writeFlowSettings({ autoRewriteDelayMs, autoRewriteEnabled: enabled }, window.localStorage);
+                setAutoRewriteEnabled(enabled);
+              }}
+              type="checkbox"
+            />
+            <span>
+              暂停输入后自动改写
+              <span className="mt-1 block text-xs leading-5 text-white/60">
+                开启后，首选候选会发往订阅服务或配置的 DeepSeek 接口。默认关闭，可按 ⌘ + 回车单次发送。
+              </span>
+            </span>
+          </label>
           <div className="flex items-center justify-between gap-4">
             <div>
               <div className="text-sm font-medium text-white/75">Auto rewrite delay</div>
@@ -565,6 +624,7 @@ function SettingsView() {
             max={maxAutoRewriteDelayMs}
             min={minAutoRewriteDelayMs}
             onChange={(event) => updateAutoRewriteDelay(Number(event.target.value))}
+            disabled={!autoRewriteEnabled}
             step={autoRewriteDelayStepMs}
             type="range"
             value={autoRewriteDelayMs}

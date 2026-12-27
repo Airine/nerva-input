@@ -8,7 +8,7 @@ const licenseApiUrl =
 const paymentProvider =
   process.env.NEXT_PUBLIC_NERVA_PAYMENT_PROVIDER ?? "wechat_manual";
 const wechatQrImageUrl = process.env.NEXT_PUBLIC_NERVA_WECHAT_QR_IMAGE_URL ?? "";
-const supportContactValue = process.env.NEXT_PUBLIC_NERVA_SUPPORT_CONTACT ?? "support@example.com";
+const supportContactValue = process.env.NEXT_PUBLIC_NERVA_SUPPORT_CONTACT ?? "";
 
 const plans = [
   {
@@ -155,6 +155,21 @@ export function PricingCheckout() {
     );
   }
 
+  if (!wechatQrImageUrl) {
+    return (
+      <section className="public-page min-h-screen bg-[#101014] px-5 py-16 text-white">
+        <div className="mx-auto grid max-w-xl gap-5 rounded-md border border-white/10 p-7">
+          <p className="text-sm text-[#7fc7a6]">Nerva Input</p>
+          <h1 className="text-2xl font-semibold">暂未开放微信收款</h1>
+          <p className="leading-7 text-white/70">
+            当前版本没有配置收款码。请勿转账或上传付款截图。已有许可证仍可在桌面端的设置中激活。
+          </p>
+          <Link className="text-[#7fc7a6] underline" href="/account">查看我的许可证</Link>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="public-page min-h-screen bg-[#101014] px-5 py-8 text-white md:px-10">
       <div className="mx-auto grid w-full max-w-6xl gap-7">
@@ -225,7 +240,7 @@ export function PricingCheckout() {
             <div className="mt-5 grid gap-2 text-sm text-white/68">
               <div>发货方式：人工生成 license key</div>
               <div>激活方式：桌面端输入 license key</div>
-              <div>联系邮箱：{supportContactValue}</div>
+              {supportContactValue && <div>联系邮箱：{supportContactValue}</div>}
             </div>
           </aside>
         </div>

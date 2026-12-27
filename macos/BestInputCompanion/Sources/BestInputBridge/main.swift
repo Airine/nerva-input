@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 import CoreGraphics
 import Foundation
 
@@ -51,7 +52,7 @@ struct BridgeCommitRequest: Codable, Equatable {
     init(
         pid: pid_t?,
         text: String,
-        restoreClipboard: Bool = false,
+        restoreClipboard: Bool = true,
         focusedFrame: BridgeFrame? = nil
     ) {
         self.pid = pid
@@ -64,7 +65,7 @@ struct BridgeCommitRequest: Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         pid = try container.decodeIfPresent(pid_t.self, forKey: .pid)
         text = try container.decode(String.self, forKey: .text)
-        restoreClipboard = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboard) ?? false
+        restoreClipboard = try container.decodeIfPresent(Bool.self, forKey: .restoreClipboard) ?? true
         focusedFrame = try container.decodeIfPresent(BridgeFrame.self, forKey: .focusedFrame)
     }
 }
@@ -97,6 +98,9 @@ struct AccessibilityInsertResult: Equatable {
 enum BridgeError: LocalizedError {
     case unknownCommand
     case invalidInput
+    case targetChanged
+    case secureInput
+    case clipboardChanged
     case emptyText
     case accessibilityPermissionRequired
     case failedToCreateKeyDownEvent
@@ -109,6 +113,12 @@ enum BridgeError: LocalizedError {
             return "unknown_command"
         case .invalidInput:
             return "invalid_input"
+        case .targetChanged:
+            return "target_changed"
+        case .secureInput:
+            return "secure_input"
+        case .clipboardChanged:
+            return "clipboard_changed"
         case .emptyText:
             return "empty_text"
         case .accessibilityPermissionRequired:
@@ -153,6 +163,9 @@ struct BridgeCLI {
 
 final class BridgeFocusReader {
     func capture() -> BridgeCaptureResponse {
+        guard !IsSecureEventInputEnabled() else {
+            return BridgeCaptureResponse(ok: false, pid: nil, focusedFrame: nil, error: "secure_input")
+        }
         let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
 
         guard AXIsProcessTrusted() else {
@@ -247,22 +260,40 @@ final class BridgeFocusReader {
     }
 }
 
+enum CommitProtection {
+    static func temporaryItem(_ text: String) throws -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string),
+              item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
+              item.setData(Data(), forType: .init("org.nspasteboard.ConcealedType")) else {
+            throw BridgeError.failedToWritePasteboardString
+        }
+        return item
+    }
+
+    static func validTarget(expected: pid_t?, current: pid_t?, secure: Bool) -> Bool {
+        guard !secure, let expected, expected > 0 else { return false }
+        return current == expected
+    }
+
+    static func mayRestore(ownChange: Int, latestChange: Int) -> Bool {
+        ownChange == latestChange
+    }
+}
+
 final class BridgeInserter {
     private let pasteboard: NSPasteboard
-    private let activationDelayNanoseconds: UInt64
     private let pasteboardPropagationDelayNanoseconds: UInt64
     private let accessibilityVerificationDelayNanoseconds: UInt64
     private let restoreDelayNanoseconds: UInt64
 
     init(
         pasteboard: NSPasteboard = .general,
-        activationDelayNanoseconds: UInt64 = 150_000_000,
         pasteboardPropagationDelayNanoseconds: UInt64 = 80_000_000,
         accessibilityVerificationDelayNanoseconds: UInt64 = 120_000_000,
-        restoreDelayNanoseconds: UInt64 = 250_000_000
+        restoreDelayNanoseconds: UInt64 = 500_000_000
     ) {
         self.pasteboard = pasteboard
-        self.activationDelayNanoseconds = activationDelayNanoseconds
         self.pasteboardPropagationDelayNanoseconds = pasteboardPropagationDelayNanoseconds
         self.accessibilityVerificationDelayNanoseconds = accessibilityVerificationDelayNanoseconds
         self.restoreDelayNanoseconds = restoreDelayNanoseconds
@@ -277,62 +308,66 @@ final class BridgeInserter {
             throw BridgeError.accessibilityPermissionRequired
         }
 
-        let previousItems = BridgePasteboardSnapshot.capture(from: pasteboard)
-        var focusedElement: AXUIElement?
-        var accessibilityDetail: String?
-
-        if let pid = request.pid {
-            NSRunningApplication(processIdentifier: pid)?.activate(
-                options: [.activateAllWindows, .activateIgnoringOtherApps]
-            )
-            try? await Task.sleep(nanoseconds: activationDelayNanoseconds)
-            focusedElement = focusCapturedElement(pid: pid, frame: request.focusedFrame?.rect)
-                ?? currentFocusedElement(pid: pid)
-            if let focusedElement {
-                let accessibilityResult = insertTextWithAccessibility(request.text, into: focusedElement)
-                accessibilityDetail = accessibilityResult.detail
-                if accessibilityResult.ok {
-                    return BridgeInsertResult(method: "accessibility", detail: accessibilityResult.detail)
-                }
-                if accessibilityResult.didRequestMutation {
-                    try? await Task.sleep(nanoseconds: accessibilityVerificationDelayNanoseconds)
-                    if valueContainsText(request.text, in: focusedElement) {
-                        return BridgeInsertResult(method: "accessibility", detail: accessibilityResult.detail)
-                    }
-                    return BridgeInsertResult(method: "accessibility_unverified", detail: accessibilityResult.detail)
-                }
+        let focusedElement = try verifiedTarget(request)
+        let accessibilityResult = insertTextWithAccessibility(request.text, into: focusedElement)
+        if accessibilityResult.ok {
+            return BridgeInsertResult(method: "accessibility", detail: accessibilityResult.detail)
+        }
+        if accessibilityResult.didRequestMutation {
+            try await Task.sleep(nanoseconds: accessibilityVerificationDelayNanoseconds)
+            if valueContainsText(request.text, in: focusedElement) {
+                return BridgeInsertResult(method: "accessibility", detail: accessibilityResult.detail)
             }
+            // Never paste a second copy when an AX mutation may already have succeeded.
+            return BridgeInsertResult(method: "accessibility_unverified", detail: accessibilityResult.detail)
         }
 
-        if let focusedElement {
-            refocusElement(focusedElement)
-            try? await Task.sleep(nanoseconds: 60_000_000)
-        }
-
-        pasteboard.clearContents()
-        guard pasteboard.setString(request.text, forType: .string) else {
-            previousItems.restore(to: pasteboard)
+        // Capture only for the fallback, and never overwrite a concurrent user copy.
+        // Prepare all types before touching the previous clipboard. Write them
+        // together so observers never see a separate unmarked string update.
+        let item = try CommitProtection.temporaryItem(request.text)
+        let before = pasteboard.changeCount
+        let previousItems = BridgePasteboardSnapshot.capture(from: pasteboard)
+        guard before == pasteboard.changeCount else { throw BridgeError.clipboardChanged }
+        guard CFEqual(try verifiedTarget(request), focusedElement) else { throw BridgeError.targetChanged }
+        let cleared = pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else {
+            if pasteboard.changeCount == cleared { previousItems.restore(to: pasteboard) }
             throw BridgeError.failedToWritePasteboardString
         }
-
-        try? await Task.sleep(nanoseconds: pasteboardPropagationDelayNanoseconds)
-
-        do {
-            try sendPasteShortcut()
-        } catch {
-            previousItems.restore(to: pasteboard)
-            throw error
+        let ownChange = pasteboard.changeCount
+        var sent = false
+        defer {
+            if (!sent || request.restoreClipboard) &&
+                CommitProtection.mayRestore(ownChange: ownChange, latestChange: pasteboard.changeCount) {
+                previousItems.restore(to: pasteboard)
+            }
         }
+        try await Task.sleep(nanoseconds: pasteboardPropagationDelayNanoseconds)
+        guard CFEqual(try verifiedTarget(request), focusedElement) else { throw BridgeError.targetChanged }
+        guard pasteboard.changeCount == ownChange else { throw BridgeError.clipboardChanged }
+        try sendPasteShortcut()
+        sent = true
+        if request.restoreClipboard { try await Task.sleep(nanoseconds: restoreDelayNanoseconds) }
+        return BridgeInsertResult(method: "paste_shortcut", detail: accessibilityResult.detail)
+    }
 
-        if request.restoreClipboard {
-            try? await Task.sleep(nanoseconds: restoreDelayNanoseconds)
-            previousItems.restore(to: pasteboard)
+    private func verifiedTarget(_ request: BridgeCommitRequest) throws -> AXUIElement {
+        let current = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        guard !IsSecureEventInputEnabled() else { throw BridgeError.secureInput }
+        guard CommitProtection.validTarget(expected: request.pid, current: current, secure: false),
+              let current, let element = currentFocusedElement(pid: current) else {
+            throw BridgeError.targetChanged
         }
-
-        return BridgeInsertResult(
-            method: "paste_shortcut",
-            detail: accessibilityDetail ?? (focusedElement == nil ? "no_focused_element" : "accessibility_insert_failed")
-        )
+        if copyStringAttribute(kAXSubroleAttribute, from: element) == "AXSecureTextField" {
+            throw BridgeError.secureInput
+        }
+        if let expected = request.focusedFrame?.rect,
+           let actual = BridgeFocusReader().capture().focusedFrame?.rect,
+           !actual.intersects(expected) {
+            throw BridgeError.targetChanged
+        }
+        return element
     }
 
     private func currentFocusedElement(pid: pid_t) -> AXUIElement? {
@@ -353,45 +388,6 @@ final class BridgeInserter {
         }
 
         return (focusedValue as! AXUIElement)
-    }
-
-    private func refocusElement(_ element: AXUIElement) {
-        AXUIElementSetAttributeValue(
-            element,
-            kAXFocusedAttribute as CFString,
-            kCFBooleanTrue
-        )
-    }
-
-    private func focusCapturedElement(pid: pid_t, frame: CGRect?) -> AXUIElement? {
-        guard let frame, frame.width > 0, frame.height > 0 else {
-            return nil
-        }
-
-        let appElement = AXUIElementCreateApplication(pid)
-        var elementValue: AXUIElement?
-        let center = CGPoint(x: frame.midX, y: frame.midY)
-        let lookupResult = AXUIElementCopyElementAtPosition(
-            appElement,
-            Float(center.x),
-            Float(center.y),
-            &elementValue
-        )
-        guard lookupResult == .success, let element = elementValue else {
-            return nil
-        }
-
-        AXUIElementSetAttributeValue(
-            element,
-            kAXFocusedAttribute as CFString,
-            kCFBooleanTrue
-        )
-        AXUIElementSetAttributeValue(
-            appElement,
-            kAXFocusedUIElementAttribute as CFString,
-            element
-        )
-        return element
     }
 
     private func insertTextWithAccessibility(_ text: String, into element: AXUIElement) -> AccessibilityInsertResult {

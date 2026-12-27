@@ -1,10 +1,12 @@
+import { readSecret } from "./private-files.mjs";
+
 function parseArgs(argv) {
   const values = new Map();
   const flags = new Set();
   for (let index = 0; index < argv.length; index += 1) {
     const item = argv[index];
     if (!item.startsWith("--")) {
-      throw new Error(`Unexpected argument: ${item}`);
+      throw new Error("Unexpected argument.");
     }
     const [name, inlineValue] = item.slice(2).split("=", 2);
     if (["help", "portal", "rewrite"].includes(name)) {
@@ -32,7 +34,7 @@ Options:
   --email EMAIL              If set, create a Stripe Checkout session.
   --success-url URL          Checkout success URL.
   --cancel-url URL           Checkout cancel URL.
-  --license-key KEY          If set, activate/check this license key.
+  --license-key-file PATH    Read a dedicated test license from a private file.
   --machine-id ID            Machine id for activation. Default: nerva-smoke-fixed-machine.
   --portal                   Test Stripe Billing Portal for the activated license.
   --portal-return-url URL    Return URL used for the Billing Portal smoke.
@@ -46,6 +48,8 @@ Use a dedicated smoke license when testing activation against production.`;
 async function requestJson(apiUrl, path, init = {}) {
   const response = await fetch(`${apiUrl}${path}`, {
     ...init,
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
     headers: {
       "Content-Type": "application/json",
       ...init.headers
@@ -53,7 +57,7 @@ async function requestJson(apiUrl, path, init = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(`${path} failed with ${response.status}: ${JSON.stringify(payload)}`);
+    throw new Error(`${path} failed with ${response.status}`);
   }
   return payload;
 }
@@ -68,7 +72,7 @@ function assertNoSecretShape(payload) {
 async function smokeHealth(apiUrl) {
   const payload = await requestJson(apiUrl, "/health");
   assertNoSecretShape(payload);
-  console.log("health", payload.status, JSON.stringify(payload.checks));
+  console.log("Health response received.");
   return payload;
 }
 
@@ -89,7 +93,7 @@ async function smokeCheckout(apiUrl, values) {
   if (!payload.url) {
     throw new Error("Checkout smoke did not return a Stripe URL.");
   }
-  console.log("checkout", payload.id, payload.url);
+  console.log("Checkout URL received.");
   return payload;
 }
 
@@ -134,7 +138,7 @@ async function smokeLicense(apiUrl, values) {
       ]
     })
   });
-  console.log("license", activation.status, activation.license_suffix ?? "");
+  console.log("License activation and check accepted.");
   return { activation, machineId };
 }
 
@@ -163,7 +167,7 @@ async function smokeRewrite(apiUrl, values, licenseSmoke) {
 
 async function smokePortal(apiUrl, values, licenseSmoke) {
   if (!licenseSmoke) {
-    throw new Error("Billing Portal smoke requires --license-key.");
+    throw new Error("Billing Portal smoke requires --license-key-file.");
   }
   const licenseKey = values.get("license-key");
   const origin = new URL(apiUrl).origin;
@@ -178,7 +182,7 @@ async function smokePortal(apiUrl, values, licenseSmoke) {
   if (!payload.url) {
     throw new Error("Billing Portal smoke did not return a Stripe URL.");
   }
-  console.log("portal", payload.id, payload.url);
+  console.log("Billing Portal URL received.");
 }
 
 const { values, flags } = parseArgs(process.argv.slice(2));
@@ -193,6 +197,9 @@ if (!apiUrl) {
   process.exit(1);
 }
 
+if (values.has("license-key")) throw new Error("Use --license-key-file. Never pass secrets as arguments.");
+if (values.has("license-key-file")) values.set("license-key", readSecret(values.get("license-key-file")));
+if (!/^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?$/.test(apiUrl)) throw new Error("Use an HTTPS origin.");
 await smokeHealth(apiUrl);
 await smokeCheckout(apiUrl, values);
 const licenseSmoke = await smokeLicense(apiUrl, values);

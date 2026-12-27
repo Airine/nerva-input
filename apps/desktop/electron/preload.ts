@@ -58,6 +58,14 @@ const bestInput = {
       apiUrl?: string;
     }>;
   },
+  takeActivationPrefill() {
+    return ipcRenderer.invoke("best-input:take-activation-prefill") as Promise<string | null>;
+  },
+  onActivationPrefillAvailable(callback: () => void) {
+    const listener = () => callback();
+    ipcRenderer.on("best-input:activation-prefill-available", listener);
+    return () => ipcRenderer.removeListener("best-input:activation-prefill-available", listener);
+  },
   activateLicense(input: { licenseKey?: string }) {
     return ipcRenderer.invoke("best-input:activate-license", input) as Promise<{
       status: string;

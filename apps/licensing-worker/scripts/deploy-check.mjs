@@ -4,7 +4,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const workerDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const wranglerToml = readFileSync(resolve(workerDir, "wrangler.toml"), "utf8");
+const config = process.env.NERVA_WRANGLER_CONFIG || resolve(workerDir, "wrangler.toml");
+const wranglerToml = readFileSync(config, "utf8");
 const failures = [];
 
 const provider = (process.env.PAYMENT_PROVIDER?.trim() || tomlValue("PAYMENT_PROVIDER") || "wechat_manual");
@@ -40,7 +41,7 @@ function hasUsableValue(name) {
 }
 
 if (!["wechat_manual", "stripe"].includes(provider)) {
-  failures.push(`PAYMENT_PROVIDER must be "wechat_manual" or "stripe", got "${provider}".`);
+  failures.push("PAYMENT_PROVIDER must be wechat_manual or stripe.");
 }
 
 function checkD1Binding() {
@@ -56,7 +57,7 @@ function checkD1Binding() {
 function listRemoteSecrets() {
   const result = spawnSync(
     "npx",
-    ["wrangler", "secret", "list", "--format", "json"],
+    ["--no-install", "wrangler", "secret", "list", "--config", config, "--format", "json"],
     {
       cwd: workerDir,
       encoding: "utf8",

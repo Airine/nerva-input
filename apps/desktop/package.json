@@ -1,7 +1,8 @@
 {
   "name": "@nerva-input/desktop",
-  "version": "0.1.0",
+  "version": "0.1.1-rc.1",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "main": ".electron/main.cjs",
   "scripts": {
@@ -9,9 +10,10 @@
     "build": "next build",
     "electron:build": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --outdir=.electron --out-extension:.js=.cjs --external:electron",
     "electron:dev": "concurrently -k \"npm run dev\" \"wait-on http://127.0.0.1:3020 && npm run electron:build && electron .electron/main.cjs\"",
-    "dist:mac": "electron-builder --mac dmg",
-    "typecheck": "rm -rf .next/types && tsc --noEmit",
-    "lint": "eslint . --max-warnings=0"
+    "dist:mac": "../../scripts/build-desktop-dmg.sh --release",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings=0",
+    "test:runtime": "node --test electron/runtimeGuard.test.mjs"
   },
   "build": {
     "appId": "com.nerva.input",
@@ -37,53 +39,33 @@
     },
     "files": [
       "package.json",
-      ".electron/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "../../build/desktop/bin",
-        "to": "bin"
-      },
-      {
-        "from": "../../build/desktop/renderer",
-        "to": "renderer"
-      },
-      {
-        "from": "../../build/desktop/config",
-        "to": "config"
-      },
-      {
-        "from": "../../build/desktop/rime-data",
-        "to": "rime-data"
-      }
+      ".electron/main.cjs",
+      ".electron/preload.cjs"
     ],
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
         {
-          "target": "dmg",
+          "target": "dir",
           "arch": [
             "arm64"
           ]
         }
       ],
       "hardenedRuntime": true,
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "identity": null,
+      "minimumSystemVersion": "26.0",
+      "entitlements": "build/entitlements.mac.plist"
     },
-    "dmg": {
-      "artifactName": "${productName}-${version}-${arch}.${ext}",
-      "contents": [
-        {
-          "x": 130,
-          "y": 220
-        },
-        {
-          "x": 410,
-          "y": 220,
-          "type": "link",
-          "path": "/Applications"
-        }
-      ]
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "resetAdHocDarwinSignature": false,
+      "grantFileProtocolExtraPrivileges": false
     }
   },
   "dependencies": {},

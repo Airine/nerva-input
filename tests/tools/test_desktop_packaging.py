@@ -3,70 +3,65 @@ from pathlib import Path
 
 
 def test_packaged_desktop_defaults_to_rime_runtime():
-    main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
-
-    assert 'BEST_INPUT_METHOD_BASELINE: "rime"' in main
-    assert 'BEST_INPUT_METHOD_RIME_COMMAND' in main
-    assert 'best-input-rime-bridge' in main
-    assert 'BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR' in main
-    assert 'rime-data' in main
+    engine = Path("tools/packaging/engine_main.py").read_text()
+    assert 'BEST_INPUT_METHOD_BASELINE="rime"' in engine
+    assert 'BEST_INPUT_METHOD_RIME_COMMAND' in engine
+    assert 'best-input-rime-bridge' in engine
+    assert 'BEST_INPUT_METHOD_RIME_SHARED_DATA_DIR' in engine
+    assert 'rime-data' in engine
+    assert 'BEST_INPUT_ENGINE_TOKEN' in engine
+    assert 'args.port != 0' in engine
+    assert 'args.host != "127.0.0.1"' in engine
+    assert 'os.environ["BEST_INPUT_METHOD_RIME_DEPLOY"] = "0"' in engine
 
 
 def test_packaging_script_bundles_rime_bridge_and_data():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-    package_json = Path("apps/desktop/package.json").read_text(encoding="utf-8")
-
-    assert "tools/rime_bridge/build.sh" in script
+    script = Path("tools/packaging/build_runtime.py").read_text()
+    assert "bundle_bridge(bin_dir, data_dir, notices, signer)" in script
+    assert "precompile_schema(bin_dir, data_dir)" in script
+    assert "data-sha256.json" in script
+    assert "@loader_path/" in script
+    assert "opencc" in script
     assert "best-input-rime-bridge" in script
-    assert "rime-data" in script
-    assert '"to": "rime-data"' in package_json
+    assert "best-input-engine" in script
 
 
 def test_packaging_embeds_required_license_config_for_distributable_dmg():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-    package_json = json.loads(Path("apps/desktop/package.json").read_text(encoding="utf-8"))
-    main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
-    readme = Path("apps/licensing-worker/README.md").read_text(encoding="utf-8")
-
-    assert "require_commercial_build_env()" in script
-    assert "NERVA_ENTITLEMENT_PUBLIC_KEY" in script
-    assert "NERVA_LICENSE_API_URL" in script
-    assert "NEXT_PUBLIC_NERVA_LICENSE_API_URL" in script
-    assert "NERVA_ALLOW_INCOMPLETE_COMMERCIAL_BUILD" in script
-    assert "write_packaged_license_config()" in script
-    assert "LICENSE_CONFIG_BUILD_DIR" in script
-    assert "license.json" in script
-    assert script.index("require_commercial_build_env") < script.index('rm -rf "$BUILD_DIR"')
-    assert script.index("write_packaged_license_config") < script.index("npm run --prefix")
-
-    assert {"from": "../../build/desktop/config", "to": "config"} in package_json["build"]["extraResources"]
+    script = Path("tools/packaging/build_desktop.py").read_text()
+    config = Path("tools/packaging/public_config.py").read_text()
+    main = Path("apps/desktop/electron/main.ts").read_text()
+    assert "read_public_fields" in script
+    assert "write_packaged_license_config" in script
+    for key in ["NERVA_ENTITLEMENT_PUBLIC_KEY", "NERVA_LICENSE_API_URL", "NEXT_PUBLIC_NERVA_LICENSE_API_URL",
+                "NEXT_PUBLIC_NERVA_PAYMENT_PROVIDER", "NEXT_PUBLIC_NERVA_WECHAT_QR_IMAGE_URL"]:
+        assert key in config
+    assert "license.json" in config
+    assert "NERVA_ALLOW_INCOMPLETE_COMMERCIAL_BUILD" not in script
+    assert script.index("values = read_public_fields") < script.index("WORK.mkdir()")
     assert "readPackagedLicenseConfig" in main
     assert 'path.join(process.resourcesPath, "config", "license.json")' in main
     assert "packagedLicenseConfig.licenseApiUrl" in main
     assert "packagedLicenseConfig.entitlementPublicKey" in main
-    assert "NERVA_ALLOW_INCOMPLETE_COMMERCIAL_BUILD" in readme
+    assert 'if (!app.isPackaged && process.env.NERVA_LICENSE_BYPASS' in main
 
 
 def test_packaging_script_bundles_native_flow_tap_helper():
-    package_swift = Path("macos/BestInputCompanion/Package.swift").read_text(
-        encoding="utf-8"
-    )
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-    main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
-
-    assert 'executable(name: "BestInputFlowTap"' in package_swift
-    assert 'name: "BestInputFlowTap"' in package_swift
-    assert "Sources/BestInputFlowTap" in package_swift
-    assert "--product BestInputFlowTap" in script
-    assert 'cp "$ROOT_DIR/macos/BestInputCompanion/.build/release/BestInputFlowTap"' in script
-    assert "BestInputFlowTap" in main
-    assert "startFlowTap" in main
-    assert "setFlowTapActive" in main
+    package = Path("macos/BestInputCompanion/Package.swift").read_text()
+    script = Path("tools/packaging/build_desktop.py").read_text()
+    main = Path("apps/desktop/electron/main.ts").read_text()
+    for product in ("BestInputBridge", "BestInputFlowTap"):
+        assert f'executable(name: "{product}"' in package
+        assert f'Sources/{product}' in package
+        assert product in script and product in main
+    assert '"--product", product' in script
+    assert '"--show-bin-path"' in script
+    assert "signer.sign(target)" in script
+    assert "startFlowTap" in main and "setFlowTapActive" in main
 
 
 def test_desktop_package_does_not_duplicate_next_runtime_in_app_asar():
     package_json = json.loads(Path("apps/desktop/package.json").read_text(encoding="utf-8"))
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
+    script = Path("tools/packaging/build_desktop.py").read_text(encoding="utf-8")
     main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
     next_config = Path("apps/desktop/next.config.mjs").read_text(encoding="utf-8")
 
@@ -77,8 +72,9 @@ def test_desktop_package_does_not_duplicate_next_runtime_in_app_asar():
     assert production_deps.isdisjoint(runtime_deps)
     assert runtime_deps.issubset(development_deps)
     assert 'output: "export"' in next_config
-    assert '"to": "renderer"' in json.dumps(package_json["build"]["extraResources"])
-    assert "Contents/Resources/renderer" in script
+    assert 'shutil.copytree(DESKTOP / "out", resources / "renderer")' in script
+    assert 'resources = app / "Contents/Resources"' in script
+    assert package_json["build"]["files"] == ["package.json", ".electron/main.cjs", ".electron/preload.cjs"]
     assert ".next/standalone" not in script
     assert 'rsync -a --delete "$NEXT_DIR/node_modules/"' not in script
     assert 'resourcePath("next", "node_modules")' not in main
@@ -108,87 +104,69 @@ def test_desktop_package_prunes_electron_locales():
     assert package_json["build"]["electronLanguages"] == ["en", "zh_CN", "zh_TW"]
 
 
-def test_packaging_uses_same_prepared_app_flow_for_signed_and_unsigned_dmg():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
+def test_distributable_images_only_follow_notarization_and_mounted_verification():
+    wrapper = Path("scripts/build-desktop-dmg.sh").read_text()
+    script = Path("tools/packaging/build_desktop.py").read_text()
+    dist = Path("tools/packaging/distribution.py").read_text()
+    assert "build_desktop.py" in wrapper and "--release" in wrapper
+    assert '"/usr/bin/security"' not in wrapper
+    assert "prepare_packaged_app(" in script and "sign_prepared_app(" in script
+    assert '"--mac", "dir", "--arm64", "--publish", "never"' in script
+    assert script.index("release.notarize_apps") < script.index("release.finish")
+    assert 'self.notary("submit"' in dist and 'self.notary("wait"' in dist
+    assert 'run("xcrun", "stapler", "staple"' in dist
+    assert 'run("spctl", "-a", "-vvv"' in dist
+    assert "mount_read_only" in dist and "SHA256SUMS.txt" in dist
+    assert "osascript" not in wrapper + script + dist
 
-    assert "prepare_packaged_app()" in script
-    assert "sign_prepared_app()" in script
-    assert "build_prepackaged_dmg()" in script
-    assert "npm run dist:mac" not in script
-    assert 'electron_builder_no_sign --mac dmg --prepackaged "$APP_PATH"' in script
-    assert 'codesign --force --deep --sign "$SIGNING_IDENTITY"' in script
-    assert 'codesign --force --deep --sign -' in script
 
-
-def test_packaging_uses_stable_local_signing_before_adhoc():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-
-    assert "discover_local_signing_identity()" in script
-    assert "NERVA_ADHOC_SIGNING" in script
+def test_packaging_requires_developer_id_and_hardened_runtime():
+    script = Path("tools/packaging/signing.py").read_text()
     assert "Developer ID Application" in script
-    assert "Apple Development" in script
-    assert "SIGNING_TIMESTAMP_MODE" in script
-    assert "local_development" in script
+    assert "Apple Development" not in script
+    assert "NERVA_ADHOC_SIGNING" not in script
+    assert '"--options", "runtime"' in script
+    assert '"--timestamp"' in script
+    assert 'run("codesign", "--verify", "--deep", "--strict"' in script
+    assert '"--force", "--deep"' not in script
 
 
 def test_packaging_signs_electron_runtime_with_required_entitlements():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-    entitlements_path = Path("apps/desktop/build/entitlements.mac.plist")
-
-    assert entitlements_path.exists()
-    entitlements = entitlements_path.read_text(encoding="utf-8")
-    assert "DESKTOP_ENTITLEMENTS" in script
-    assert "sign_electron_framework_libraries()" in script
-    assert "sign_packaged_resource_binaries()" in script
-    assert "Electron Framework.framework/Versions/A/Libraries" in script
-    assert 'Contents/Resources/bin' in script
-    assert 'file "$binary_path"' in script
-    assert '--entitlements "$DESKTOP_ENTITLEMENTS"' in script
-    assert "com.apple.security.cs.allow-jit" in entitlements
-    assert "com.apple.security.cs.allow-unsigned-executable-memory" in entitlements
-    assert "com.apple.security.cs.disable-library-validation" in entitlements
+    import plistlib
+    script = Path("tools/packaging/build_desktop.py").read_text()
+    permissions = plistlib.loads(Path("apps/desktop/build/entitlements.mac.plist").read_bytes())
+    assert permissions["com.apple.security.cs.allow-jit"]
+    assert not permissions["com.apple.security.cs.allow-unsigned-executable-memory"]
+    assert not permissions["com.apple.security.cs.disable-library-validation"]
+    assert "chrome_crashpad_handler" in script and "ShipIt" in script
+    assert script.index("signer.sign(path)") < script.index("signer.sign(app, entitlements=ENTITLEMENTS)")
 
 
-def test_packaging_imports_csc_link_for_post_processed_signing():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-
-    assert "CSC_LINK alone cannot re-sign" not in script
-    assert "configure_code_signing()" in script
-    assert "import_csc_link_certificate()" in script
-    assert "cleanup_signing_keychain()" in script
-    assert "security create-keychain" in script
-    assert "security import" in script
-    assert "security find-identity -v -p codesigning" in script
-    assert "security set-key-partition-list" in script
-    assert "SIGNING_IDENTITY" in script
-    assert '--keychain "$TEMP_KEYCHAIN_PATH"' in script
-    assert "env -u CSC_LINK -u CSC_NAME -u CSC_KEY_PASSWORD -u CSC_LINK_PASSWORD" in script
+def test_signing_never_imports_or_exports_private_keys():
+    script = Path("tools/packaging/signing.py").read_text()
+    assert '"find-identity", "-v", "-p", "codesigning"' in script
+    assert "NERVA_SIGNING_KEYCHAIN" in script and "NERVA_NOTARY_PROFILE" in script
+    assert '"--keychain", self.keychain' in script
+    for command in ("create-keychain", "set-key-partition-list", "CSC_LINK", "CSC_KEY_PASSWORD"):
+        assert command not in script
 
 
 def test_engine_packaging_uses_clean_python_venv():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-
-    assert "PYTHON_VENV_DIR" in script
-    assert "-m venv" in script
-    assert "python_bin=\"$PYTHON_VENV_DIR/bin/python\"" in script
-    assert "python_bin=\"$HOME/miniconda3/bin/python\"" not in script
-    assert "pip install pyinstaller httpx pydantic" in script
+    script = Path("tools/packaging/build_runtime.py").read_text()
+    requirements = Path("tools/packaging/requirements.txt").read_text().splitlines()
+    assert "sys.prefix == sys.base_prefix" in script
+    assert "sys.version_info[:2] != (3, 12)" in script
+    assert "dist.version != version" in script
+    assert all("==" in item for item in requirements if item and not item.startswith("#"))
+    assert '"--codesign-identity"' not in script and '"--onedir"' in script
+    assert 'sign_frozen_engine(bin_dir, signer)' in script
 
 
 def test_engine_packaging_excludes_optional_interactive_modules():
-    script = Path("scripts/build-desktop-dmg.sh").read_text(encoding="utf-8")
-
-    assert "PYINSTALLER_EXCLUDES" in script
-    for module_name in [
-        "textual",
-        "pytest",
-        "IPython",
-        "matplotlib",
-        "PIL",
-        "numpy",
-        "pygame",
-    ]:
-        assert f"--exclude-module {module_name}" in script
+    script = Path("tools/packaging/build_runtime.py").read_text()
+    for module in ["textual", "pytest", "IPython", "matplotlib", "PIL", "numpy", "pygame"]:
+        assert f'"{module}"' in script
+    assert '"--exclude-module", module' in script
 
 
 def test_desktop_window_has_draggable_title_safe_region():
@@ -286,47 +264,35 @@ def test_runtime_status_uses_bridge_accessibility_health():
     assert "bridgeAccessibilityTrusted ?? systemPreferences.isTrustedAccessibilityClient(false)" in main
 
 
-def test_public_installer_downloads_latest_release_and_locally_signs_app():
-    installer_path = Path("apps/desktop/public/install.sh")
-
-    assert installer_path.exists()
-    installer = installer_path.read_text(encoding="utf-8")
-
-    assert "NERVA_RELEASE_REPO" in installer
-    assert "Airine/nerva-input" in installer
-    assert "api.github.com/repos" in installer
-    assert "releases/latest" in installer
-    assert "browser_download_url" in installer
-    assert "SHA256SUMS" in installer
-    assert "hdiutil attach" in installer
-    assert "ditto" in installer
-    assert "Nerva Input.app" in installer
-    assert "xattr -dr com.apple.quarantine" in installer
-    assert 'codesign --force --deep --sign - "$APP_PATH"' in installer
+def test_public_installer_accepts_only_notarized_images_and_never_resigns():
+    installer = Path("apps/desktop/public/install.sh").read_text()
+    assert "hdiutil attach -readonly -nobrowse -noautoopen" in installer
+    assert "ditto" in installer and "Nerva Input.app" in installer
+    assert "spctl -a -t open" in installer and "spctl -a -t exec" in installer
+    assert "codesign --verify --deep --strict" in installer
+    assert "stapler validate" in installer
+    assert "com.nerva.input" in installer and "TeamIdentifier" in installer
+    for unsafe in ("xattr", "codesign --force", "open /Applications", "sudo ", "curl "):
+        assert unsafe not in installer
 
 
 def test_public_installer_requires_release_checksum_by_default():
-    installer = Path("apps/desktop/public/install.sh").read_text(encoding="utf-8")
+    installer = Path("apps/desktop/public/install.sh").read_text()
+    assert "NERVA_ALLOW_MISSING_CHECKSUM" not in installer
+    assert "SHA256SUMS.txt" in installer
+    assert "shasum -a 256" in installer
+    assert installer.index("shasum -a 256") < installer.index("hdiutil attach")
+    assert installer.index('verify_app "$app"') < installer.index("/usr/bin/ditto")
 
-    assert "NERVA_ALLOW_MISSING_CHECKSUM" in installer
-    assert "Missing SHA256SUMS release asset" in installer
-    assert "does not include ${asset_name}" in installer
-    assert 'shasum -a 256 -c -' in installer
 
-
-def test_download_page_exposes_origin_aware_one_line_installer():
-    page = Path("apps/desktop/src/app/download/page.tsx").read_text(encoding="utf-8")
-    command = Path("apps/desktop/src/features/download/InstallCommand.tsx").read_text(
-        encoding="utf-8"
-    )
-
-    assert "InstallCommand" in page
-    assert "临时安装未公证构建" in page
-    assert "GitHub Releases" in page
-    assert "curl -fsSL" in command
-    assert "/install.sh | bash" in command
-    assert "window.location.origin" in command
-    assert "navigator.clipboard.writeText" in command
+def test_download_page_exposes_checksum_and_no_quarantine_bypass():
+    page = Path("apps/desktop/src/app/download/page.tsx").read_text()
+    command = Path("apps/desktop/src/features/download/InstallCommand.tsx").read_text()
+    assert "InstallCommand" in page and "GitHub Releases" in page
+    assert "v0.1.0" in page and "Apple 公证" in page
+    assert "shasum -a 256 -c SHA256SUMS.txt" in command
+    for unsafe in ("| bash", "xattr -dr", "codesign --force"):
+        assert unsafe not in page + command
 
 
 def test_public_pricing_and_checkout_success_pages_call_license_worker():
@@ -374,7 +340,12 @@ def test_desktop_registers_activation_deep_link_for_checkout_success():
     assert "app.on(\"second-instance\"" in main
     assert "handleActivationDeepLink" in main
     assert "nerva://activate" in main
-    assert "activateLicense({ licenseKey" in main
+    handler = main.split("function handleActivationDeepLink", 1)[1].split("function ensureFlowEntitled", 1)[0]
+    assert "activateLicense(" not in handler and "writeStoredLicenseKey(" not in handler
+    assert "activationPrefill.offer(value)" in handler
+    assert 'handleTrusted("settings", "best-input:take-activation-prefill"' in main
+    assert "onActivationPrefillAvailable" in preload and "takeActivationPrefill" in dashboard
+    assert "licenseKey || linkKey" in dashboard and "激活成功后会替换当前授权" in dashboard
     assert "best-input:license-status-updated" in main
     assert "onLicenseStatusUpdated" in preload
     assert "onLicenseStatusUpdated" in dashboard
@@ -408,6 +379,10 @@ def test_flow_tap_requests_input_monitoring_and_reports_permission_status():
 
     assert "CGPreflightListenEventAccess()" in flow_tap
     assert "CGRequestListenEventAccess()" in flow_tap
+    assert "command.requestPermission == true" in flow_tap
+    assert "IsSecureEventInputEnabled()" in flow_tap
+    assert "NSWorkspace.shared.frontmostApplication?.processIdentifier == pid" in flow_tap
+    assert "target_changed" in flow_tap
     assert "installEventTapIfPossible" in flow_tap
     assert "Timer.scheduledTimer" in flow_tap
     assert "inputMonitoringGranted" in flow_tap
@@ -421,9 +396,9 @@ def test_flow_tap_requests_input_monitoring_and_reports_permission_status():
 def test_flow_overlay_uses_full_display_bounds_and_real_focus_edge():
     main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
 
-    assert "lastExternalFocusSnapshot" in main
-    assert "startFocusPolling" in main
-    assert "app.isActive()" in main
+    assert "lastFocusSnapshot = await captureFocusSnapshot()" in main
+    assert "startFocusPolling" not in main
+    assert "lastExternalFocusSnapshot" not in main
     assert "displayForFocusSnapshot" in main
     assert "flowEdgeForFocusSnapshot" in main
     assert "flowPlacementForFocusSnapshot" in main
@@ -474,7 +449,7 @@ def test_flow_bar_uses_safe_overlay_edges():
     assert "applyFlowPlacement" in stage
 
 
-def test_flow_resets_between_overlay_sessions_and_after_commit_failure():
+def test_flow_resets_between_sessions_and_preserves_text_after_commit_failure():
     main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
     preload = Path("apps/desktop/electron/preload.ts").read_text(encoding="utf-8")
     stage = Path("apps/desktop/src/features/flow/ElectronFlowOverlayStage.tsx").read_text(
@@ -488,7 +463,10 @@ def test_flow_resets_between_overlay_sessions_and_after_commit_failure():
     assert "onFlowReset" in preload
     assert "onFlowReset" in stage
     assert "resetSession" in session
-    assert "catch (error) {" in session
+    assert "catch {" in session
+    assert "未能提交，可重试" in session
+    assert "compositionVersion.current !== version" in session
+    assert "decodedRaw.current === rawRef.current" in session
     assert "finally {" in session
     assert "decodeRequestId.current += 1;" in session
     assert "resetSession();" in session
@@ -543,8 +521,9 @@ def test_desktop_persists_signed_license_activation_date():
         encoding="utf-8"
     )
 
-    assert "activated_at?: string" in main
-    assert "activated_at?: string | null" in main
+    guard = Path("apps/desktop/electron/licenseGuard.ts").read_text(encoding="utf-8")
+    assert "activated_at?: string" in guard
+    assert "activated_at?: string | null" in guard
     assert "activated_at: state.activated_at" in main
     assert "entitlement?.payload?.activated_at" in main
     assert "Date.parse(entitlement.payload.activated_at)" in main
@@ -572,19 +551,15 @@ def test_desktop_schedules_license_refresh_from_entitlement_check_after():
 
 def test_desktop_offline_entitlement_expires_after_grace_window():
     main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
-    normalize_section = main.split("function normalizeLicenseState", 1)[1].split(
-        "function scheduleLicenseRefresh",
-        1,
-    )[0]
-
-    assert "const checkAfterMs = Date.parse(entitlement.payload.check_after)" in normalize_section
-    assert "const graceUntilMs = Date.parse(entitlement.payload.grace_until)" in normalize_section
-    assert 'state.status === "active"' in normalize_section
-    assert 'status: "grace"' in normalize_section
-    assert '"license_refresh_due"' in normalize_section
-    assert 'error: "offline_grace_expired"' in normalize_section
-    assert "checkAfterMs > Date.now()" in normalize_section
-    assert "graceUntilMs > Date.now()" in normalize_section
+    guard = Path("apps/desktop/electron/licenseGuard.ts").read_text(encoding="utf-8")
+    assert "normalizeStoredLicense(state, verifySignedEntitlement)" in main
+    assert "failedLicenseRefresh(current, error, verifySignedEntitlement)" in main
+    assert "Date.parse(entitlement.payload.check_after)" in guard
+    assert "Date.parse(entitlement.payload.grace_until)" in guard
+    assert "graceUntilMs > now" in guard
+    assert '"offline_grace_expired"' in guard
+    assert '"license_refresh_due"' in guard
+    assert "error instanceof LicenseApiError && error.transient" in guard
 
 
 def test_subscription_rewrite_uses_worker_deepseek_proxy_before_local_byok_fallback():
@@ -769,16 +744,16 @@ def test_licensing_worker_has_live_smoke_script_for_deployed_api():
     assert "NERVA_LICENSE_API_URL" in readme
 
 
-def test_commit_bridge_waits_for_target_activation_and_pasteboard_propagation():
+def test_commit_bridge_requires_unchanged_target_and_respects_clipboard_ownership():
     bridge = Path("macos/BestInputCompanion/Sources/BestInputBridge/main.swift").read_text(
         encoding="utf-8"
     )
     main = Path("apps/desktop/electron/main.ts").read_text(encoding="utf-8")
 
-    assert "activationDelayNanoseconds" in bridge
+    assert "verifiedTarget(request)" in bridge
     assert "pasteboardPropagationDelayNanoseconds" in bridge
-    assert "activateAllWindows" in bridge
-    assert "focusCapturedElement" in bridge
+    assert "activateAllWindows" not in bridge
+    assert "focusCapturedElement" not in bridge
     assert "currentFocusedElement" in bridge
     assert "insertTextWithAccessibility" in bridge
     assert "valueReflectsInsertion" in bridge
@@ -790,19 +765,24 @@ def test_commit_bridge_waits_for_target_activation_and_pasteboard_propagation():
     assert 'method: "accessibility"' in bridge
     assert 'method: "paste_shortcut"' in bridge
     assert "replaceSelectedRangeText" in bridge
-    assert "AXUIElementCopyElementAtPosition" in bridge
-    assert "kAXFocusedAttribute" in bridge
+    assert "AXUIElementCopyElementAtPosition" not in bridge
+    assert "AXSecureTextField" in bridge
     assert "kAXFocusedUIElementAttribute" in bridge
     assert "kAXSelectedTextRangeAttribute" in bridge
     assert "kAXValueAttribute" in bridge
-    assert "Task.sleep(nanoseconds: activationDelayNanoseconds)" in bridge
+    assert "CommitProtection.mayRestore" in bridge
+    assert "pasteboard.changeCount" in bridge
+    assert 'restoreClipboard: true' in main
     assert "Task.sleep(nanoseconds: pasteboardPropagationDelayNanoseconds)" in bridge
     assert "Task.sleep(nanoseconds: accessibilityVerificationDelayNanoseconds)" in bridge
-    assert bridge.index("insertTextWithAccessibility") < bridge.index("pasteboard.setString")
-    assert bridge.index("pasteboard.setString") < bridge.index("sendPasteShortcut()")
+    assert bridge.index("insertTextWithAccessibility") < bridge.index("pasteboard.writeObjects([item])")
+    assert bridge.index("pasteboard.writeObjects([item])") < bridge.index("sendPasteShortcut()")
+    assert "org.nspasteboard.TransientType" in bridge and "org.nspasteboard.ConcealedType" in bridge
+    assert "restoreDelayNanoseconds: UInt64 = 500_000_000" in bridge
     assert "focusedFrame: snapshot?.focusedFrame ?? null" in main
-    assert "commit target" in main
-    assert "commit completed" in main
+    assert "commit target" not in main
+    assert "textLength: text.length" not in main
+    assert "event.sender !== overlayWindow?.webContents" in main
 
 
 def test_flow_commit_waits_for_decode_candidate_when_enter_is_fast():
@@ -843,3 +823,17 @@ def test_dashboard_can_configure_deepseek_api_key_via_ipc():
     assert "setDeepSeekConfig" in preload
     assert "DeepSeek API Key" in dashboard
     assert "保存 DeepSeek 配置" in dashboard
+
+
+def test_privileged_ipc_is_scoped_to_the_expected_window_and_keeps_macos_edit_shortcuts():
+    main = Path("apps/desktop/electron/main.ts").read_text()
+    assert main.count("ipcMain.handle(") == 1
+    registration = main.split("ipcMain.handle(channel,", 1)[1].split("const gotSingleInstanceLock", 1)[0]
+    assert registration.index("assertTrustedSender(event,") < registration.index("return handler(")
+    for channel in ("set-deepseek-config", "activate-license", "reset-permission-grants",
+                    "open-permission-settings", "get-license-status", "open-billing-portal"):
+        assert f'handleTrusted("settings", "best-input:{channel}"' in main
+    for channel in ("commit-text", "cancel-flow", "get-focus-placement", "set-overlay-layout"):
+        assert f'handleTrusted("overlay", "best-input:{channel}"' in main
+    assert 'role: "editMenu"' in main
+    assert "Menu.setApplicationMenu(null)" not in main

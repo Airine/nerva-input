@@ -6,6 +6,7 @@ export const autoRewriteDelayStepMs = 250;
 
 export type FlowSettings = {
   autoRewriteDelayMs: number;
+  autoRewriteEnabled: boolean;
 };
 
 export function clampAutoRewriteDelayMs(value: number) {
@@ -21,23 +22,24 @@ export function clampAutoRewriteDelayMs(value: number) {
 
 export function readFlowSettings(storage?: Storage | null): FlowSettings {
   if (!storage) {
-    return { autoRewriteDelayMs: defaultAutoRewriteDelayMs };
+    return { autoRewriteDelayMs: defaultAutoRewriteDelayMs, autoRewriteEnabled: false };
   }
 
   try {
     const raw = storage.getItem(flowSettingsStorageKey);
     if (!raw) {
-      return { autoRewriteDelayMs: defaultAutoRewriteDelayMs };
+      return { autoRewriteDelayMs: defaultAutoRewriteDelayMs, autoRewriteEnabled: false };
     }
 
     const parsed = JSON.parse(raw) as Partial<FlowSettings>;
     return {
+      autoRewriteEnabled: parsed.autoRewriteEnabled === true,
       autoRewriteDelayMs: clampAutoRewriteDelayMs(
         parsed.autoRewriteDelayMs ?? defaultAutoRewriteDelayMs
       )
     };
   } catch {
-    return { autoRewriteDelayMs: defaultAutoRewriteDelayMs };
+    return { autoRewriteDelayMs: defaultAutoRewriteDelayMs, autoRewriteEnabled: false };
   }
 }
 
@@ -49,6 +51,7 @@ export function writeFlowSettings(settings: FlowSettings, storage?: Storage | nu
   storage.setItem(
     flowSettingsStorageKey,
     JSON.stringify({
+      autoRewriteEnabled: settings.autoRewriteEnabled === true,
       autoRewriteDelayMs: clampAutoRewriteDelayMs(settings.autoRewriteDelayMs)
     })
   );
