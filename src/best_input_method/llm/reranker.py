@@ -22,17 +22,27 @@ def apply_llm_rerank_payload(
     by_text = {candidate.text: candidate for candidate in local_candidates}
     output: list[Candidate] = []
 
-    for text in payload.get("ranked", []):
-        candidate = by_text.get(text, Candidate(text=text, source="llm_generated"))
-        if not violates_protected_spans(candidate, protected_spans):
-            output.append(candidate.model_copy(update={"source": "llm_rerank"}))
+    seen: set[str] = set()
+    for key in ("ranked", "generated"):
+        values = payload.get(key) if isinstance(payload, dict) else None
+        if not isinstance(values, list):
+            continue
+        for text in values[:9]:
+            if (
+                not isinstance(text, str) or not text.strip() or len(text) > 8192
+                or text in seen or any(ord(ch) < 32 for ch in text)
+            ):
+                continue
+            if key == "ranked":
+                if text not in by_text:
+                    continue
+                candidate = by_text[text].model_copy(update={"source": "llm_rerank"})
+            else:
+                candidate = Candidate(text=text, source="llm_generated")
+            if not violates_protected_spans(candidate, protected_spans):
+                output.append(candidate)
+                seen.add(text)
 
-    for text in payload.get("generated", []):
-        candidate = Candidate(text=text, source="llm_generated")
-        if not violates_protected_spans(candidate, protected_spans):
-            output.append(candidate)
-
-    seen: set[str] = {candidate.text for candidate in output}
     for candidate in local_candidates:
         if candidate.text not in seen:
             output.append(candidate)

@@ -1,235 +1,124 @@
+"""Native distribution contracts. None of these tests select a source or launch a desktop app."""
+
 import plistlib
+import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+SETUP = ROOT / "macos/BestInputSetup/Sources/BestInputSetup"
+IME = ROOT / "macos/BestInputIME/Sources/BestInputIME"
+TRANSPORT = ROOT / "macos/BestInputTransport/Sources/BestInputTransport/FlowBarTransport.swift"
 
 
-def test_best_input_ime_build_script_declares_installable_bundle_layout():
-    script = ROOT / "scripts" / "build-best-input-ime-app.sh"
-
-    assert script.exists()
-
+@pytest.mark.parametrize("script", sorted(SCRIPTS.glob("*.sh")), ids=lambda path: path.name)
+def test_native_scripts_parse_and_never_remove_documents_or_bypass_signatures(script):
+    subprocess.run(["bash", "-n", script], check=True)
     text = script.read_text()
-    assert "macos/BestInputIME" in text
-    assert ".release/BestInputIME.app" in text
-    assert "Sources/BestInputIME/Info.plist" in text
-    assert "Sources/BestInputIME/BestInput.tiff" in text
-    assert "Sources/BestInputIME/BestInputIMEExtension.entitlements" in text
-    assert "codesign --force --deep --sign" in text
-    assert '--entitlements "$ENTITLEMENTS"' in text
+    for forbidden in ("close every document", "pkill", "rm -rf", "xattr -", "codesign --force --deep", "osascript"):
+        assert forbidden not in text
 
 
-def test_best_input_ime_install_script_uses_user_input_methods_directory():
-    script = ROOT / "scripts" / "install-best-input-ime.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "build-best-input-ime-app.sh" in text
-    assert "$HOME/Library/Input Methods" in text
-    assert "BestInputIME.app" in text
-    assert "pkill -x BestInputIME" in text
-    assert "register-best-input-ime.sh" in text
-    assert "install-best-input-engine-agent.sh" in text
-    assert ".build/xcode-ime/Best Input.app" in text
-
-
-def test_engine_launch_agent_installer_starts_local_candidate_service():
-    script = ROOT / "scripts" / "install-best-input-engine-agent.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "com.bestinput.engine.plist" in text
-    assert "python -m best_input_method serve" in text
-    assert "sys.executable" in text
-    assert "launchctl bootstrap" in text
-    assert "launchctl kickstart" in text
-    assert "BEST_INPUT_METHOD_SERVICE_PORT" in text
-    assert "127.0.0.1:8765/health" in text
-    assert "--noproxy '*'" in text
+@pytest.mark.parametrize("script", [
+    "build-best-input-ime-app.sh", "build-flow-companion-app.sh", "build-macos-ime.sh",
+    "install-macos-ime.sh", "install-best-input-ime.sh", "install-flow-companion-app.sh",
+    "register-best-input-ime.sh", "install-best-input-engine-agent.sh", "select-best-input-ime.sh",
+])
+def test_legacy_entry_points_require_an_explicit_action(script, tmp_path):
+    result = subprocess.run(
+        ["bash", SCRIPTS / script], capture_output=True, text=True,
+        env={"HOME": str(tmp_path), "PATH": "/bin:/usr/bin"},
+    )
+    assert result.returncode in (2, 64)
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_best_input_ime_registration_script_uses_text_input_sources_api():
-    script = ROOT / "scripts" / "register-best-input-ime.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "import Carbon" in text
-    assert "TISRegisterInputSource" in text
-    assert "TISEnableInputSource" in text
-    assert "parentInputMethod" in text
-    assert "visibleInputMode" in text
-    assert "TISEnableInputSource(parentInputMethod)" in text
-    assert "TISEnableInputSource(visibleInputMode)" in text
-    assert "parentBeforeEnable=" in text
-    assert "parentAfterEnable=" in text
-    assert "visibleBeforeEnable=" in text
-    assert "visibleAfterEnable=" in text
-    assert "com.bestinput.inputmethod.bestinput" in text
-    assert "com.bestinput.inputmethod.bestinput.BestInput" in text
-    assert "AppleEnabledInputSources" in text
-    assert "Keyboard Input Method" in text
+def test_only_installer_registers_and_never_forces_selection():
+    system = (SETUP / "SystemSetup.swift").read_text()
+    assert "TISRegisterInputSource" in system
+    assert "TISEnableInputSource" in system and "TISDisableInputSource" in system
+    assert "TISSelectInputSource" not in system
+    assert "setPersistentDomain" not in system
+    assert '"bootstrap"' in system and '"bootout"' in system
+    assert "signedRequirement" in system
+    assert '"--verify", "--deep", "--strict"' in system
+    installation = (SETUP / "InstallPlan.swift").read_text()
+    assert "Library/Input Methods/BestInputIME.app" in installation
+    assert "Applications/BestInputCompanion.app" in installation
+    assert "Library/LaunchAgents/" in installation
+    assert '"MachServices": [FlowBarPeer.service: true]' in installation
+    assert "--flow-agent" in installation
+    assert "nerva-backup-" in installation
 
 
-def test_best_input_ime_diagnose_script_reports_tis_and_hitoolbox_state():
-    script = ROOT / "scripts" / "diagnose-best-input-ime.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "TISCreateInputSourceList" in text
-    assert "kTISPropertyInputSourceIsEnabled" in text
-    assert "kTISPropertyInputSourceIsSelectCapable" in text
-    assert "AppleEnabledInputSources" in text
-    assert "enabledListContainsBestInputParent" in text
-    assert "parentTisSourceFound" in text
-    assert "visibleTisSourceFound" in text
-    assert "parentTisEnabled" in text
-    assert "visibleTisEnabled" in text
-    assert "visibleTisBundleID" in text
-    assert "visibleTisLanguages" in text
-    assert "visibleTisASCIICapable" in text
-    assert "visibleTisEnableCapable" in text
-    assert "TISSelectInputSource" in text
-    assert "InputMethodConnectionName" in text
-    assert "codesign -d --entitlements" in text
-    assert "machRegisterEntitlementContainsConnection" in text
-    assert "lsregister" in text
+def test_diagnostics_report_tis_and_agent_without_changing_the_selected_source():
+    text = (SCRIPTS / "diagnose-best-input-ime.sh").read_text()
+    for expected in (
+        "TISCreateInputSourceList", "kTISPropertyInputSourceIsEnabled", "kTISPropertyInputSourceIsSelectCapable",
+        "AppleEnabledInputSources", "parentTisSourceFound", "visibleTisBundleID", "visibleTisLanguages",
+        "visibleTisASCIICapable", "visibleTisEnableCapable", "flowAgentLoaded", "codesign -d --entitlements",
+        "machRegisterEntitlementContainsConnection", "lsregister",
+    ):
+        assert expected in text
+    assert "TISSelectInputSource" not in text
 
 
-def test_best_input_ime_refresh_script_restarts_input_source_agents_and_probes():
-    script = ROOT / "scripts" / "refresh-best-input-ime-session.sh"
+def test_product_smoke_is_headless_even_when_legacy_environment_flags_are_set():
+    text = (SCRIPTS / "smoke-macos-product.sh").read_text()
+    for name in ("BestInputIME", "BestInputCompanion", "BestInputTransport", "BestInputSetup",
+                 "swift test", "build-native-dmg.sh", "--dry-run", "BEST_INPUT_METHOD_RIME_USER_DATA_DIR"):
+        assert name in text
+    for forbidden in ("install-", "BEST_INPUT_SMOKE_INSTALL", "BEST_INPUT_SMOKE_PROBE", "--probe-select", "launchctl"):
+        assert forbidden not in text
 
-    assert script.exists()
 
-    text = script.read_text()
-    assert "TextInputMenuAgent" in text
-    assert "TextInputSwitcher" in text
-    assert "keyboardservicesd" in text
+def test_installed_e2e_checks_signatures_and_engine_and_leaves_gui_steps_manual():
+    text = (SCRIPTS / "verify-native-ime-e2e.sh").read_text()
+    assert "--check-engine" in text
+    assert "stapler validate" in text and "spctl -a" in text
     assert "diagnose-best-input-ime.sh" in text
-    assert "--probe-select" in text
-    assert "set +e" in text
-    assert "set -e" in text
-    assert "probe_status=$?" in text
-    assert "parentTisEnabled" in text
-    assert "visibleTisEnabled" in text
-    assert "This is not an Input Monitoring requirement" in text
-    assert 'exit "$probe_status"' in text
+    assert "launchctl print" in text
+    assert "127.0.0.1" not in text and "--probe-select" not in text
+    manual = (SCRIPTS / "verify-native-ime-textedit.sh").read_text()
+    assert "TextEdit" in manual and "Chrome" in manual and "Visual Studio Code" in manual
+    assert "wozaixie code review" in manual and "我在写 code review" in manual
+    assert "System Events" not in manual
 
 
-def test_macos_product_smoke_uses_native_ime_and_companion_paths():
-    script = ROOT / "scripts" / "smoke-macos-product.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "macos/BestInputIME" in text
-    assert "macos/BestInputCompanion" in text
-    assert "swift test" in text
-    assert "build-best-input-ime-app.sh" in text
-    assert "build-flow-companion-app.sh" in text
-    assert "BEST_INPUT_SMOKE_INSTALL" in text
-    assert "BEST_INPUT_SMOKE_PROBE" in text
-    assert "diagnose-best-input-ime.sh" in text
-    assert "--probe-select" in text
-    assert "build-macos-ime.sh" not in text
+def test_native_packaging_builds_release_products_and_embeds_the_verified_runtime():
+    build = (ROOT / "tools/packaging/build_native.py").read_text()
+    assert '"--show-bin-path"' in build and '"release"' in build
+    assert 'signer.sign(ime, entitlements=ENTITLEMENTS)' in build
+    assert "build_runtime(resources, signer)" in build
+    assert "BestInput.tiff" in build and "InfoPlist.strings" in build
+    assert "Contents/Helpers" in build
+    assert build.index("signer.sign(companion)") < build.index("signer.sign(setup)")
+    assert build.index("signer.sign(setup)") < build.index("release.finish(")
 
 
-def test_native_ime_e2e_verification_script_gates_real_app_testing_on_probe():
-    script = ROOT / "scripts" / "verify-native-ime-e2e.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "install-flow-companion-app.sh" in text
-    assert "install-best-input-ime.sh" in text
-    assert "diagnose-best-input-ime.sh" in text
-    assert "com.bestinput.companion" in text
-    assert "urlForApplication(withBundleIdentifier:" in text
-    assert "/health" in text
-    assert "/decode" in text
-    assert "--noproxy '*'" in text
-    assert "wozaixie code review" in text
-    assert "python -m best_input_method serve" in text
-    assert "--probe-select" in text
-    assert "TextEdit" in text
-    assert "Chrome" in text
-    assert "Visual Studio Code" in text
-    assert "requiresInputFocus=false" in text
-    assert "Input Monitoring" in text
-    assert "parentTisEnabled" in text
-    assert "visibleTisEnabled" in text
+def test_xcode_includes_swiftpm_composition_and_transport_sources():
+    text = (ROOT / "macos/BestInputIME/BestInputIME.xcodeproj/project.pbxproj").read_text()
+    for name in ("BestInputComposition.swift", "BestInputInputSession.swift", "FlowBarSnapshotPublisher.swift",
+                 "FlowBarTransport.swift", "Sources/BestInputIME/BestInputIMEExtension.entitlements"):
+        assert name in text
 
 
-def test_native_ime_textedit_smoke_verifies_real_app_commit_path():
-    script = ROOT / "scripts" / "verify-native-ime-textedit.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "install-flow-companion-app.sh" in text
-    assert "install-best-input-ime.sh" in text
-    assert "diagnose-best-input-ime.sh" in text
-    assert "--probe-select" in text
-    assert "TISSelectInputSource" in text
-    assert "com.bestinput.inputmethod.bestinput.BestInput" in text
-    assert "BEST_INPUT_KEEP_SOURCE" in text
-    assert "keepingInputSource=" in text
-    assert "restoreInputSource=" in text
-    assert "TextEdit" in text
-    assert "System Events" in text
-    assert "wozaixie code review" in text
-    assert "我在写 code review" in text
-    assert "BestInputCompanion" in text
-    assert "requiresInputFocus=false" in text
-
-
-def test_select_best_input_ime_script_leaves_best_input_selected_for_manual_testing():
-    script = ROOT / "scripts" / "select-best-input-ime.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "diagnose-best-input-ime.sh" in text
-    assert "--probe-select" not in text
-    assert "TISSelectInputSource" in text
-    assert "com.bestinput.inputmethod.bestinput.BestInput" in text
-    assert "selectedInputSource=" in text
-    assert "Best Input is selected" in text
-
-
-def test_flow_companion_install_script_registers_launch_services_bundle():
-    script = ROOT / "scripts" / "install-flow-companion-app.sh"
-
-    assert script.exists()
-
-    text = script.read_text()
-    assert "build-flow-companion-app.sh" in text
-    assert "$HOME/Applications" in text
-    assert "BestInputCompanion.app" in text
-    assert "lsregister" in text
-
-
-def test_best_input_ime_xcode_project_includes_composition_sources():
-    project = ROOT / "macos" / "BestInputIME" / "BestInputIME.xcodeproj" / "project.pbxproj"
-
-    text = project.read_text()
-    assert "BestInputComposition.swift" in text
-    assert "BestInputInputSession.swift" in text
-    assert "FlowBarSnapshotPublisher.swift" in text
-    assert "CODE_SIGN_ENTITLEMENTS = Sources/BestInputIME/BestInputIMEExtension.entitlements;" in text
-
-
-def test_best_input_ime_connection_name_matches_entitlement():
-    source_dir = ROOT / "macos" / "BestInputIME" / "Sources" / "BestInputIME"
-    info = plistlib.loads((source_dir / "Info.plist").read_bytes())
-    entitlements = plistlib.loads((source_dir / "BestInputIMEExtension.entitlements").read_bytes())
-
-    connection_name = info["InputMethodConnectionName"]
-    mach_names = entitlements["com.apple.security.temporary-exception.mach-register.global-name"]
-
-    assert mach_names == [connection_name]
-    assert connection_name == "com.bestinput.inputmethod.bestinput_Connection"
+def test_ime_mach_names_and_peer_identity_are_bound_without_network_access():
+    info = plistlib.loads((IME / "Info.plist").read_bytes())
+    entitlements = plistlib.loads((IME / "BestInputIMEExtension.entitlements").read_bytes())
+    connection = info["InputMethodConnectionName"]
+    assert connection == "com.bestinput.inputmethod.bestinput_Connection"
+    assert entitlements["com.apple.security.temporary-exception.mach-register.global-name"] == [connection]
+    assert entitlements["com.apple.security.temporary-exception.mach-lookup.global-name"] == [
+        "com.bestinput.companion.flowbar"
+    ]
+    assert entitlements["com.apple.security.app-sandbox"]
+    assert not entitlements.get("com.apple.security.network.client")
+    transport = TRANSPORT.read_text()
+    assert info["CFBundleIdentifier"] in transport
+    assert "setCodeSigningRequirement(" in transport and "setConnectionCodeSigningRequirement(" in transport
+    assert "DistributedNotificationCenter" not in (IME / "FlowBarSnapshotPublisher.swift").read_text()
+    assert "URLSession" not in (IME / "EngineClient.swift").read_text()

@@ -7,9 +7,11 @@ let package = Package(
     products: [
         .executable(name: "BestInputCompanion", targets: ["BestInputCompanion"])
     ],
+    dependencies: [.package(path: "../BestInputTransport")],
     targets: [
         .executableTarget(
             name: "BestInputCompanion",
+            dependencies: ["BestInputTransport"],
             path: "Sources/BestInputCompanion"
         ),
         .testTarget(

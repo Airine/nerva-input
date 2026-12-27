@@ -17,7 +17,7 @@ def test_eval_command_fails_fast_when_requested_rime_is_unavailable(
     )
     monkeypatch.setenv("BIM_HOME", str(tmp_path / ".bim"))
     monkeypatch.setenv("BEST_INPUT_METHOD_BASELINE", "rime")
-    monkeypatch.delenv("BEST_INPUT_METHOD_RIME_COMMAND", raising=False)
+    monkeypatch.setenv("BEST_INPUT_METHOD_RIME_COMMAND", str(tmp_path / "not-installed"))
 
     with pytest.raises(RimeUnavailable, match="Rime baseline unavailable"):
         run(["eval", str(fixture)])
@@ -61,7 +61,7 @@ def test_serve_command_reads_host_and_port_from_bim_config(
     (home / "config.toml").write_text(
         """
         [service]
-        host = "0.0.0.0"
+        host = "localhost"
         port = 9999
         """,
         encoding="utf-8",
@@ -74,4 +74,4 @@ def test_serve_command_reads_host_and_port_from_bim_config(
 
     output = capsys.readouterr().out
     assert exit_code == 0
-    assert "0.0.0.0:9999" in output
+    assert "localhost:9999" in output

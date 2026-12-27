@@ -1,14 +1,29 @@
 import AppKit
+import BestInputTransport
 import Carbon
 
 @main
 @MainActor
 struct BestInputCompanionApp {
+    static var engine: URL {
+        Bundle.main.bundleURL.appending(path: "Contents/Resources/bin/best-input-engine")
+    }
+
     static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--check-engine"]) {
+            do {
+                try EngineProcess.check(executable: engine)
+                print("Native companion engine pipe OK")
+                return
+            } catch {
+                print("Bundled engine self-test failed.")
+                exit(1)
+            }
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate(options: LaunchOptions(arguments: CommandLine.arguments))
         app.delegate = delegate
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(.accessory)
         app.run()
     }
 }
@@ -19,8 +34,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var flowBar: FlowBarWindowController?
     private let focusReader = AccessibilityFocusReader()
     private var hotkey: GlobalHotkey?
-    private var snapshotObserver: NSObjectProtocol?
-    private var clearSnapshotObserver: NSObjectProtocol?
+    private var receiver: FlowBarReceiver?
     private var lastExternalFrontmostPID: pid_t?
 
     init(options: LaunchOptions) {
@@ -34,13 +48,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let flowBar = FlowBarWindowController()
-        self.flowBar = flowBar
-        updateLastExternalFrontmostPID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
-        observeFrontmostApplications()
-        observeFlowBarSnapshots()
+        flowBar = FlowBarWindowController(
+            presentationMode: options.legacyRawCapture ? .inputPrototype : .candidateDisplay
+        )
         if options.legacyRawCapture {
+            updateLastExternalFrontmostPID(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            observeFrontmostApplications()
             registerHotkey()
+        } else if CommandLine.arguments.contains("--flow-agent") {
+            observeFlowBarSnapshots()
         }
 
         if options.showOnLaunch {
@@ -133,31 +149,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func observeFlowBarSnapshots() {
-        snapshotObserver = DistributedNotificationCenter.default().addObserver(
-            forName: FlowBarSnapshotNotification.name,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard
-                let payload = notification.userInfo?[FlowBarSnapshotNotification.payloadUserInfoKey] as? String,
-                let snapshot = try? FlowBarSnapshotMessage(payload: payload)
+        let engine = EnginePipe(executable: BestInputCompanionApp.engine)
+        engine.submit(Data(#"{"raw":"wo"}"#.utf8)) { _ in }
+        receiver = FlowBarReceiver(decode: engine.submit) { [weak self] payload in
+            guard let payload,
+                  let snapshot = try? FlowBarSnapshotMessage(payload: String(decoding: payload, as: UTF8.self))
             else {
+                self?.flowBar?.clearSnapshot()
                 return
             }
-
-            Task { @MainActor in
-                self?.showFlowBar(snapshot: snapshot)
-            }
-        }
-
-        clearSnapshotObserver = DistributedNotificationCenter.default().addObserver(
-            forName: FlowBarSnapshotNotification.clearName,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.flowBar?.window?.orderOut(nil)
-            }
+            self?.showFlowBar(snapshot: snapshot)
         }
     }
 

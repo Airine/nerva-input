@@ -21,6 +21,13 @@ struct FlowBarState: Equatable {
     private var baselineCandidates: [FlowCandidate] = []
     private var rewriteCandidates: [FlowCandidate] = []
 
+    /// The panel has room for four rows. Tab must never select an invisible row.
+    var visibleCandidates: ArraySlice<FlowCandidate> {
+        let position = candidates.firstIndex { $0.index == selectedCandidateIndex } ?? 0
+        let start = min(max(0, position - 3), max(0, candidates.count - 4))
+        return candidates.dropFirst(start).prefix(4)
+    }
+
     mutating func setRawInput(_ value: String, placeholderHint: String? = nil) {
         rawInput = Self.normalizedRawInput(value, placeholderHint: placeholderHint)
         activeGroup = .baseline

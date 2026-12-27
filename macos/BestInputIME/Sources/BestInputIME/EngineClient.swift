@@ -1,4 +1,8 @@
 import Foundation
+import os
+#if SWIFT_PACKAGE
+import BestInputTransport
+#endif
 
 struct EngineCandidate: Decodable, Equatable {
     let text: String
@@ -18,48 +22,57 @@ struct DecodeResponse: Decodable {
     }
 }
 
-final class EngineClient {
-    static let defaultTimeout: TimeInterval = 1.0
+/// A late callback, cancellation or timeout can only finish an individual request once.
+/// Only an explicit selection or commit waits briefly, never typing or deletion.
+final class PendingDecode: Sendable {
+    private let result = OSAllocatedUnfairLock(initialState: Optional<[EngineCandidate]>.none)
+    private let finished = DispatchGroup()
 
-    private let endpoint: URL
-    private let timeout: TimeInterval
+    init() { finished.enter() }
 
-    init(
-        endpoint: URL = URL(string: "http://127.0.0.1:8765")!,
-        timeout: TimeInterval = EngineClient.defaultTimeout
-    ) {
-        self.endpoint = endpoint
-        self.timeout = timeout
-    }
-
-    func decode(raw: String) -> [EngineCandidate] {
-        guard let payload = try? JSONSerialization.data(withJSONObject: ["raw": raw]) else {
-            return []
+    @discardableResult
+    func finish(_ candidates: [EngineCandidate]) -> Bool {
+        result.withLock {
+            guard $0 == nil else { return false }
+            $0 = candidates
+            finished.leave()
+            return true
         }
-
-        var request = URLRequest(url: endpoint.appendingPathComponent("decode"))
-        request.httpMethod = "POST"
-        request.httpBody = payload
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = timeout
-
-        let semaphore = DispatchSemaphore(value: 0)
-        let box = EngineResultBox()
-        URLSession.shared.dataTask(with: request) { data, _, _ in
-            defer { semaphore.signal() }
-            guard let data else {
-                return
-            }
-            if let response = try? JSONDecoder().decode(DecodeResponse.self, from: data) {
-                box.candidates = response.candidates
-            }
-        }.resume()
-
-        _ = semaphore.wait(timeout: .now() + timeout)
-        return box.candidates
     }
+
+    func candidates(waitingUpTo interval: TimeInterval = 0) -> [EngineCandidate] {
+        guard finished.wait(timeout: .now() + interval) == .success else { return [] }
+        return result.withLock { $0 ?? [] }
+    }
+
+    func cancel() { finish([]) }
 }
 
-private final class EngineResultBox: @unchecked Sendable {
-    var candidates: [EngineCandidate] = []
+final class EngineClient {
+    static let defaultTimeout: TimeInterval = 1.5
+    private let send: (Data, @escaping DecodeReply) -> Void
+
+    init(send: @escaping (Data, @escaping DecodeReply) -> Void = FlowBarSender().decode) {
+        self.send = send
+    }
+
+    static func candidates(data: Data?) -> [EngineCandidate] {
+        guard let data, data.count <= 256 * 1024,
+              let result = try? JSONDecoder().decode(DecodeResponse.self, from: data),
+              result.status == "ok" else { return [] }
+        return Array(result.candidates.filter { !$0.text.isEmpty && $0.text.count <= 8192 }.prefix(9))
+    }
+
+    func start(raw: String, completion: @escaping (PendingDecode) -> Void) -> PendingDecode? {
+        guard !raw.isEmpty, raw.count <= 2048,
+              let payload = try? JSONSerialization.data(withJSONObject: ["raw": raw]) else { return nil }
+        let pending = PendingDecode()
+        let finish: DecodeReply = { [weak pending] data in
+            guard let pending, pending.finish(Self.candidates(data: data)) else { return }
+            DispatchQueue.main.async { completion(pending) }
+        }
+        send(payload, finish)
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.defaultTimeout) { finish(nil) }
+        return pending
+    }
 }

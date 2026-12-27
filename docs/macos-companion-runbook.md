@@ -1,186 +1,47 @@
-# macOS Companion Runbook
+# 原生输入法与 Flow Bar 排障
 
-This runbook covers the macOS 26 native `BestInputCompanion.app` used to prototype the Flow Bar visuals and candidate display path.
+入口是磁盘镜像中的 **Nerva Input Native.app**。请使用当前登录账户操作，更新或卸载前切到其他输入法。安装器只在用户确认后修改当前账户的文件，无需管理员权限。
 
-For the production no-focus-loss typing experience, the primary path is `BestInputIME` with InputMethodKit. The companion must not become the raw-input owner because focusing its window moves keyboard focus away from the target app.
+## 正常运行时
 
-## Build
+1. 用户从系统输入法菜单选择 Best Input。macOS 把输入交给 InputMethodKit，编辑中的文字保留在当前应用的预编辑区。
+2. `BestInputIME` 经 XPC 连接当前用户的 `com.bestinput.companion.flowbar`。双方检查对方的应用标识和签名团队。Swift 伴随程序用私有标准输入输出管道调用内置 Rime 引擎。
+3. Swift 面板展示候选，焦点留在原输入框。修改或取消输入后旧回复失效。输入法无需监听全局键盘、读写剪贴板或启动 HTTP 服务。
+4. 内容已准备好时，Return 或有效候选序号完成上屏。若引擎尚未返回，确认动作只会短暂等待，必要时保留原文。首次验证请等首选出现。
 
-```bash
-./scripts/build-flow-companion-app.sh
-```
+## 当前账户的文件
 
-The script prefers a local `Apple Development:` code-signing identity and falls back to ad-hoc signing only when no development identity is available. A stable development signature is important because macOS privacy permissions are tied to the signed app identity.
+| 路径 | 用途 | 卸载后 |
+| --- | --- | --- |
+| `~/Library/Input Methods/BestInputIME.app` | 系统输入源 | 移除 |
+| `~/Applications/BestInputCompanion.app` | 伴随程序、内置引擎和方案 | 移除 |
+| `~/Library/LaunchAgents/com.bestinput.companion.flowbar.plist` | 登录时预热服务，按需接收 XPC 请求 | 移除 |
+| `~/Library/Application Support/Nerva Input Native/rime-1` | 个人 Rime 运行数据 | 保留 |
+| `~/.bim` | 可选开发工具和其他客户端的配置 | 保留 |
 
-To override the signing identity:
+更新时会识别旧版 `com.bestinput.engine` 的启动配置。对无法识别的配置、符号链接或其他应用占用的路径，安装器会停止并提示冲突。不要直接删除未知文件。如提示恢复未完成，保留 `.nerva-backup-*` 及原目录，提供不含个人信息的错误类别给维护者。
 
-```bash
-BEST_INPUT_COMPANION_SIGN_IDENTITY="Apple Development: Example (TEAMID)" ./scripts/build-flow-companion-app.sh
-```
+## 常见问题
 
-Build the native InputMethodKit app:
+| 现象 | 下一步 |
+| --- | --- |
+| 安装完成，菜单中没有 Best Input | 在「系统设置 → 键盘 → 输入法 → 编辑」里添加。更新后若仍未刷新，注销再登录 |
+| 输入正常，候选栏没有出现 | 检查输入源是否正确、「登录项与扩展」是否允许后台项目。执行下方只读诊断，确认 `flowAgentLoaded=true` |
+| 只有原文或首次响应较慢 | 等候引擎初始化，再输入 `wozaixie code review`。用已安装文件检查命令确认签名和引擎 |
+| 系统提示签名损坏或来源不可信 | 暂停安装，重新核对可信来源、文件名和 SHA-256。保留系统安全设置 |
+| 更新或卸载时提示输入法正在使用 | 手动切换到其他输入法，再尝试原操作 |
+| 卸载后列表仍有旧条目 | 从系统设置中移除旧条目并重新登录。卸载只移除当前用户版本 |
 
-```bash
-./scripts/build-best-input-ime-app.sh
-```
+## 分层验收
 
-Install the Flow Bar companion for the current user so the IME can launch it by bundle identifier:
-
-```bash
-./scripts/install-flow-companion-app.sh
-```
-
-The installer copies the signed app to:
-
-```text
-~/Applications/BestInputCompanion.app
-```
-
-Install the IME for the current user:
+以下命令在源码仓库根目录运行。第一条只检查本地构建目录里已通过公证的安装器和包内引擎。第二条检查当前登录环境的输入源和后台项目。第三条检查**已安装**的文件、签名、装订和双语解码，最后输出手工测试步骤。
 
 ```bash
-./scripts/install-best-input-ime.sh
+scripts/install-best-input-ime.sh --check-package
+scripts/diagnose-best-input-ime.sh
+scripts/verify-native-ime-e2e.sh
 ```
 
-The installer copies the signed app to:
+第一条不安装应用。没有本地构建目录时，请按 [发布手册](release.md) 校验镜像。诊断输出含用户路径，分享前请脱敏。工具不会自动改写输入法选项或关闭编辑器。
 
-```text
-~/Library/Input Methods/BestInputIME.app
-```
-
-The installer also registers and enables both the parent input method and the visible input mode:
-
-```text
-com.bestinput.inputmethod.bestinput
-com.bestinput.inputmethod.bestinput.BestInput
-```
-
-The installer uses `TISRegisterInputSource` and updates `com.apple.HIToolbox` `AppleEnabledInputSources`. On macOS 26, `TISEnableInputSource` can return success before the current login session reports the source as enabled, so a logout/reboot may still be needed before the source can be selected.
-
-To install and immediately switch to Best Input for testing:
-
-```bash
-BEST_INPUT_IME_SELECT=1 ./scripts/install-best-input-ime.sh
-```
-
-If macOS keeps an older input source registration or the source still cannot be selected, open **System Settings -> Keyboard -> Input Sources** to confirm **Best Input** is enabled, then log out and back in or reboot before testing.
-
-Check registration state:
-
-```bash
-./scripts/diagnose-best-input-ime.sh
-```
-
-Probe whether macOS can switch to Best Input through the Text Input Sources API, then restore the previous input source:
-
-```bash
-./scripts/diagnose-best-input-ime.sh --probe-select
-```
-
-`--probe-select` exits non-zero if macOS reports the source as registered/selectable but still rejects `TISSelectInputSource`. On macOS 26 this has been observed as `probeSelectStatus=-50` until the input source session is refreshed.
-
-To switch to **Best Input** and leave it selected for manual testing:
-
-```bash
-./scripts/select-best-input-ime.sh
-```
-
-Refresh the current login session's text input agents, then run the select probe:
-
-```bash
-./scripts/refresh-best-input-ime-session.sh
-```
-
-If this still reports `probeSelectStatus=-50`, confirm **Best Input** in **System Settings -> Keyboard -> Input Sources**, then log out and back in or reboot before running the probe again.
-
-Run the native IME real-app acceptance gate:
-
-```bash
-./scripts/verify-native-ime-e2e.sh
-```
-
-This installs both native apps, verifies the signed IME registration state, and stops before manual TextEdit/Chrome/Visual Studio Code acceptance if the current login session still cannot switch to Best Input.
-
-When debugging the focused app's active input source, keep **Best Input** selected after the TextEdit smoke script exits:
-
-```bash
-BEST_INPUT_KEEP_SOURCE=1 ./scripts/verify-native-ime-textedit.sh
-```
-
-The input menu's checkmark is the active input source. A blue highlighted menu row only means the row is currently hovered or selected in the menu.
-
-## Permission Model
-
-### Production IME Path
-
-The no-focus-loss path is `BestInputIME`:
-
-- the target app keeps keyboard focus
-- macOS sends keystrokes to the active input method
-- raw input stays as marked text in the target text field
-- accepted candidates commit through `IMKTextInput.insertText`
-- Flow Bar consumes `FlowBarSnapshot` from the IME through distributed notifications and must not own keyboard input
-
-This path should not require **Input Monitoring** or **Accessibility** for normal text composition.
-
-The IME publishes candidate display updates with:
-
-- notification name: `com.bestinput.flowbar.snapshot`
-- clear notification name: `com.bestinput.flowbar.clear`
-- userInfo key: `payload`
-- payload: JSON encoded `rawInput`, `candidates`, `selectedCandidateIndex`, and `requiresInputFocus`
-
-`requiresInputFocus` must be `false` for the normal production path. If it becomes `true`, that is a product regression because the Flow Bar would be asking to own keyboard input.
-
-### Companion Prototype Path
-
-The companion's default presentation is non-activating candidate display. It should not become key, activate the app, or accept raw keyboard input.
-
-Enable **System Settings -> Privacy & Security -> Accessibility -> BestInputCompanion** only when testing the companion overlay's legacy AX commit fallback.
-
-The companion uses Accessibility to:
-
-- read the active text target before showing Flow Bar
-- find the target text area when `AXFocusedUIElement` is unavailable
-- insert the accepted candidate with AX selected text
-
-The companion does **not** require **Input Monitoring** unless it is changed into a global key-capture app that watches keystrokes while another app remains active. That is not the preferred product architecture.
-
-## Local Verification
-
-Start the engine:
-
-```bash
-python -m best_input_method serve
-```
-
-Verify decode:
-
-```bash
-curl -sS -X POST http://127.0.0.1:8765/decode \
-  -H 'Content-Type: application/json' \
-  -d '{"raw":"wozaixie code review"}'
-```
-
-Run the companion prototype with a prefilled raw input:
-
-```bash
-open -g -n .release/BestInputCompanion.app --args --legacy-raw-capture --show-on-launch --raw-input "wozaixie code review"
-```
-
-With TextEdit focused before launch, pressing Enter in Flow Bar should insert:
-
-```text
-我在写 code review
-```
-
-If Flow Bar shows `AX REQUIRED`, the currently signed app bundle has not been granted Accessibility permission.
-
-Verify the no-focus-loss candidate display bridge without installing the IME:
-
-```bash
-open -g -n .release/BestInputCompanion.app
-swift -e 'import Foundation; let payload = #"{"rawInput":"wozaixie","candidates":[{"index":1,"text":"我在写","detail":"local 10.0"},{"index":2,"text":"我在写 code review","detail":"local 8.0"}],"selectedCandidateIndex":1,"requiresInputFocus":false}"#; DistributedNotificationCenter.default().postNotificationName(Notification.Name("com.bestinput.flowbar.snapshot"), object: nil, userInfo: ["payload": payload], deliverImmediately: true); RunLoop.current.run(until: Date().addingTimeInterval(0.2))'
-```
-
-The Flow Bar should appear without activating the companion app or moving keyboard focus away from the current text field.
+真机确认需要单独安排。使用自己新建的空文档，分别在文本编辑、Chrome 和 VS Code 中检查 Tab 切换、Esc 取消、回车只上屏一次、删除、切换窗口时旧候选消失和快捷键透传。测试后恢复原输入源。无头测试不能替代这一步。

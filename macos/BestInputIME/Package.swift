@@ -3,13 +3,15 @@ import PackageDescription
 
 let package = Package(
     name: "BestInputIME",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS("26.0")],
     products: [
         .executable(name: "BestInputIME", targets: ["BestInputIME"])
     ],
+    dependencies: [.package(path: "../BestInputTransport")],
     targets: [
         .executableTarget(
             name: "BestInputIME",
+            dependencies: ["BestInputTransport"],
             path: "Sources/BestInputIME",
             exclude: [
                 "BestInput.tiff",

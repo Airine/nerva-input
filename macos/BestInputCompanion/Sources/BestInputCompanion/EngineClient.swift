@@ -18,6 +18,7 @@ struct DecodeResponse: Codable, Equatable {
     }
 }
 
+@MainActor
 protocol FlowInputEngine {
     func decode(raw: String) async throws -> DecodeResponse
 }
@@ -40,8 +41,14 @@ final class EngineClient: FlowInputEngine {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(DecodeRequest(raw: raw))
 
-        let (data, _) = try await session.data(for: request)
-        return try JSONDecoder().decode(DecodeResponse.self, from: data)
+        request.timeoutInterval = 1
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw URLError(.badServerResponse)
+        }
+        let result = try JSONDecoder().decode(DecodeResponse.self, from: data)
+        guard result.status == "ok" else { throw URLError(.badServerResponse) }
+        return result
     }
 }
 

@@ -44,7 +44,7 @@ import Testing
 }
 
 @MainActor
-@Test func flowInputSessionIgnoresStaleDecodeResponses() async {
+@Test func flowInputSessionIgnoresStaleDecodeResponses() async throws {
     let engine = FakeFlowInputEngine()
     var continuations: [CheckedContinuation<DecodeResponse, Error>] = []
     engine.decodeHandler = { _ in
@@ -63,6 +63,7 @@ import Testing
     await waitUntil { continuations.count == 1 }
     session.updateRawInput("second")
     await waitUntil { continuations.count == 2 }
+    try #require(continuations.count == 2)
 
     continuations[0].resume(
         returning: DecodeResponse(
@@ -83,6 +84,27 @@ import Testing
     #expect(recorder.updates.map(\.candidates) == [
         [EngineCandidate(text: "fresh", source: "local", score: 0.9)]
     ])
+}
+
+@MainActor
+@Test func flowInputSessionRecoversAfterFailureAndClear() async {
+    let engine = FakeFlowInputEngine()
+    engine.decodeHandler = { _ in throw URLError(.timedOut) }
+    let recorder = DecodeRecorder()
+    let session = FlowInputSession(engine: engine, decodeDebounceNanoseconds: 0, onDecode: recorder.record)
+    session.updateRawInput("first")
+    await recorder.waitForUpdateCount(1)
+    #expect(recorder.updates.last?.status == .offline)
+    session.updateRawInput(" ")
+    #expect(recorder.updates.last?.status == .online)
+    #expect(recorder.updates.last?.candidates == [])
+    engine.decodeHandler = { _ in
+        DecodeResponse(candidates: [EngineCandidate(text: "fresh", source: nil, score: nil)], latencyMs: nil, status: "ok")
+    }
+    session.updateRawInput("second")
+    await recorder.waitForUpdateCount(3)
+    #expect(recorder.updates.last?.candidates.first?.text == "fresh")
+    #expect(recorder.updates.last?.status == .online)
 }
 
 @Test func flowBarStateCanReplaceDemoCandidatesWithEngineCandidates() {
@@ -126,15 +148,17 @@ private final class DecodeRecorder {
     }
 }
 
+@MainActor
 private func waitUntil(
-    timeoutNanoseconds: UInt64 = 1_000_000_000,
-    condition: @escaping @MainActor () -> Bool
+    timeout: Duration = .seconds(2),
+    condition: @MainActor () -> Bool
 ) async {
-    let start = ContinuousClock.now
-    while await !condition() {
-        try? await Task.sleep(nanoseconds: 10_000_000)
-        if start.duration(to: .now).components.attoseconds > Int64(timeoutNanoseconds) * 1_000_000_000 {
+    let deadline = ContinuousClock.now + timeout
+    while !condition() {
+        if ContinuousClock.now >= deadline {
+            Issue.record("Timed out waiting for a decode state change")
             return
         }
+        try? await Task.sleep(for: .milliseconds(10))
     }
 }

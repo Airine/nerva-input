@@ -15,6 +15,7 @@
 		BIM000000000000000000006 /* BestInputComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000017 /* BestInputComposition.swift */; };
 		BIM000000000000000000007 /* FlowBarSnapshotPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */; };
 		BIM000000000000000000008 /* BestInputInputSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000019 /* BestInputInputSession.swift */; };
+		BIM000000000000000000009 /* FlowBarTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM0000000000000000000AA /* FlowBarTransport.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 		BIM000000000000000000017 /* BestInputComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputComposition.swift; sourceTree = "<group>"; };
 		BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowBarSnapshotPublisher.swift; sourceTree = "<group>"; };
 		BIM000000000000000000019 /* BestInputInputSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputInputSession.swift; sourceTree = "<group>"; };
+		BIM0000000000000000000AA /* FlowBarTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../BestInputTransport/Sources/BestInputTransport/FlowBarTransport.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -60,6 +62,7 @@
 				BIM000000000000000000019 /* BestInputInputSession.swift */,
 				BIM000000000000000000013 /* EngineClient.swift */,
 				BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */,
+				BIM0000000000000000000AA /* FlowBarTransport.swift */,
 				BIM000000000000000000014 /* BestInput.tiff */,
 			);
 			path = Sources/BestInputIME;
@@ -149,6 +152,7 @@
 				BIM000000000000000000008 /* BestInputInputSession.swift in Sources */,
 				BIM000000000000000000003 /* EngineClient.swift in Sources */,
 				BIM000000000000000000007 /* FlowBarSnapshotPublisher.swift in Sources */,
+				BIM000000000000000000009 /* FlowBarTransport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -158,12 +162,12 @@
 		BIM000000000000000000081 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGN_ENTITLEMENTS = Sources/BestInputIME/BestInputIMEExtension.entitlements;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_APP_SANDBOX = NO;
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				EXECUTABLE_NAME = BestInputIME;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -174,8 +178,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 11.0;
-				MARKETING_VERSION = 0.1.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bestinput.inputmethod.bestinput;
 				PRODUCT_NAME = "Best Input";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -187,12 +191,12 @@
 		BIM000000000000000000082 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGNING_ALLOWED = NO;
 				CODE_SIGN_ENTITLEMENTS = Sources/BestInputIME/BestInputIMEExtension.entitlements;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
-				ENABLE_APP_SANDBOX = NO;
+				CURRENT_PROJECT_VERSION = 2;
+				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				EXECUTABLE_NAME = BestInputIME;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -203,8 +207,8 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MACOSX_DEPLOYMENT_TARGET = 11.0;
-				MARKETING_VERSION = 0.1.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.bestinput.inputmethod.bestinput;
 				PRODUCT_NAME = "Best Input";
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -225,7 +229,7 @@
 				CONFIGURATION_BUILD_DIR = "$(PROJECT_DIR)/../../.build/xcode-ime";
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				ONLY_ACTIVE_ARCH = NO;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -244,7 +248,7 @@
 				CONFIGURATION_BUILD_DIR = "$(PROJECT_DIR)/../../.build/xcode-ime";
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				MACOSX_DEPLOYMENT_TARGET = 11.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";

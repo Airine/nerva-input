@@ -58,6 +58,11 @@ struct BestInputComposition: Equatable {
         selectedCandidateIndex = newCandidates.isEmpty ? nil : 1
     }
 
+    mutating func replaceCandidates(_ newCandidates: [EngineCandidate]) {
+        candidates = isEmpty ? [] : newCandidates
+        selectedCandidateIndex = candidates.isEmpty ? nil : 1
+    }
+
     mutating func deleteBackward(candidates newCandidates: [EngineCandidate]) {
         guard !rawInput.isEmpty else {
             candidates = []

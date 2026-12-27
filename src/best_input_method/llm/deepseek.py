@@ -1,16 +1,31 @@
 import json
 import os
+from urllib.parse import urlsplit
 from typing import Any
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class DeepSeekSettings(BaseModel):
-    api_key: str | None = None
+    model_config = ConfigDict(hide_input_in_errors=True, str_strip_whitespace=True)
+
+    api_key: str | None = Field(default=None, exclude=True, repr=False)
     base_url: str = "https://api.deepseek.com"
     model: str = "deepseek-v4-flash"
-    timeout_seconds: float = 10.0
+    timeout_seconds: float = Field(default=10.0, gt=0, le=120, allow_inf_nan=False)
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        local_http = url.scheme == "http" and url.hostname in {"127.0.0.1", "::1", "localhost"}
+        if (
+            not url.hostname or url.username is not None or url.password is not None
+            or url.query or url.fragment or (url.scheme != "https" and not local_http)
+        ):
+            raise ValueError("Use an HTTPS model URL without embedded credentials or queries.")
+        return value.rstrip("/")
 
     @classmethod
     def from_env(cls) -> "DeepSeekSettings":
@@ -39,7 +54,12 @@ class DeepSeekClient:
         if not self.settings.api_key:
             raise RuntimeError("DEEPSEEK_API_KEY is not configured.")
 
-        client = self._http_client or httpx.Client(timeout=self.settings.timeout_seconds)
+        if self._http_client is not None:
+            return self._post(self._http_client, system_prompt, user_prompt)
+        with httpx.Client(timeout=self.settings.timeout_seconds) as client:
+            return self._post(client, system_prompt, user_prompt)
+
+    def _post(self, client: httpx.Client, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         response = client.post(
             f"{self.settings.base_url.rstrip('/')}/chat/completions",
             headers={
@@ -59,5 +79,11 @@ class DeepSeekClient:
             },
         )
         response.raise_for_status()
-        content = response.json()["choices"][0]["message"]["content"]
-        return json.loads(content)
+        try:
+            content = response.json()["choices"][0]["message"]["content"]
+            payload = json.loads(content)
+            if not isinstance(payload, dict):
+                raise ValueError
+            return payload
+        except (ValueError, TypeError, KeyError, IndexError, RecursionError):
+            raise ValueError("Invalid DeepSeek JSON response.") from None

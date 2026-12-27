@@ -36,3 +36,23 @@ import Testing
     #expect(state.selection == nil)
     #expect(!state.isCancelled)
 }
+
+@Test func snapshotsCannotRequestFocusOrSkipCandidateNumbers() {
+    for payload in [
+        #"{"rawInput":"test","candidates":[],"requiresInputFocus":true}"#,
+        #"{"rawInput":"test","candidates":[{"index":2,"text":"x","detail":""}],"requiresInputFocus":false}"#
+    ] {
+        #expect(throws: (any Error).self) { try FlowBarSnapshotMessage(payload: payload) }
+    }
+}
+
+@Test func tabSelectionAlwaysRemainsVisible() {
+    let candidates = (1...9).map { FlowCandidate(index: $0, text: String($0), detail: "") }
+    for selected in 1...9 {
+        var state = FlowBarState()
+        state.apply(FlowBarSnapshotMessage(rawInput: "raw", candidates: candidates,
+                                           selectedCandidateIndex: selected, requiresInputFocus: false))
+        #expect(state.visibleCandidates.count == 4)
+        #expect(state.visibleCandidates.contains { $0.index == selected })
+    }
+}

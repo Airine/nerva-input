@@ -12,6 +12,24 @@ enum BestInputKeyCode {
 /// should drive the composition at all, so that application shortcuts and navigation keys
 /// are never swallowed into the buffer while Best Input is the active source.
 enum BestInputKeyGate {
+    // A pinyin apostrophe can separate syllables and must stay in the buffer.
+    static func isCommitPunctuation(_ text: String?) -> Bool {
+        guard let text, text.count == 1, let character = text.first else { return false }
+        return ",.?!;:，。？！；：、…".contains(character)
+    }
+
+    static func needsCurrentCandidates(_ text: String?, keyCode: Int) -> Bool {
+        keyCode == BestInputKeyCode.return || keyCode == BestInputKeyCode.tab
+            || isCommitPunctuation(text) || candidateIndex(text) != nil
+    }
+
+    static func candidateIndex(_ text: String?) -> Int? {
+        guard let text, text.count == 1, let digit = Int(text), (1...9).contains(digit) else {
+            return nil
+        }
+        return digit
+    }
+
     /// Control keys we own even though their character payload is non-printable.
     static let handledKeyCodes: Set<Int> = [
         BestInputKeyCode.return,
@@ -60,6 +78,12 @@ struct BestInputInputSession {
 
     init(decode: @escaping (String) -> [EngineCandidate]) {
         self.decode = decode
+    }
+
+    mutating func updateCandidates(_ candidates: [EngineCandidate], for raw: String) -> BestInputSessionAction {
+        guard !raw.isEmpty, raw == composition.rawInput, !candidates.isEmpty else { return .passThrough }
+        composition.replaceCandidates(candidates)
+        return .updateMarkedText(composition.markedText, composition.flowBarSnapshot)
     }
 
     mutating func handleText(_ string: String?, keyCode: Int) -> BestInputSessionAction {
@@ -115,13 +139,23 @@ struct BestInputInputSession {
             return .passThrough
         }
 
-        if let digit = userVisibleCandidateIndex(for: string) {
+        if BestInputKeyGate.isCommitPunctuation(string) {
+            guard !composition.isEmpty else { return .passThrough }
+            // Settle the selection and insert the literal mark in one IMK edit.
+            let text = composition.defaultCommitText + string
+            composition.clear()
+            return .commit(text)
+        }
+
+        if let digit = BestInputKeyGate.candidateIndex(string) {
             guard !composition.isEmpty else {
                 return .passThrough
             }
 
             guard let candidate = composition.candidate(atUserVisibleIndex: digit) else {
-                return .passThrough
+                // Returning false would let the client replace marked text behind our back.
+                // Keeping rawInput unchanged also keeps the outstanding decode alive.
+                return .updateMarkedText(composition.markedText, composition.flowBarSnapshot)
             }
 
             composition.clear()
@@ -135,13 +169,5 @@ struct BestInputInputSession {
         let nextRawInput = composition.rawInput + string
         composition.append(string, candidates: decode(nextRawInput))
         return .updateMarkedText(composition.markedText, composition.flowBarSnapshot)
-    }
-
-    private func userVisibleCandidateIndex(for string: String) -> Int? {
-        guard string.count == 1, let digit = Int(string), digit >= 1, digit <= 9 else {
-            return nil
-        }
-
-        return digit
     }
 }
