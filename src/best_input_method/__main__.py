@@ -7,11 +7,13 @@ from best_input_method.baseline import RimeUnavailable, create_baseline_runtime
 from best_input_method.config import config_path, env_path, init_app_home, load_app_environment
 from best_input_method.eval import evaluate_cases, format_evaluation_result
 from best_input_method.lexicon import EnglishLexicon
+from best_input_method.llm import cli as local_cli
 
 
 def run(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="best-input-method")
     subparsers = parser.add_subparsers(dest="command")
+    local_cli.add_parser(subparsers)
     eval_parser = subparsers.add_parser("eval", help="Evaluate composition fixtures")
     eval_parser.add_argument("fixture", type=Path)
     serve_parser = subparsers.add_parser("serve", help="Run the engine service")
@@ -36,6 +38,8 @@ def run(argv: list[str] | None = None) -> int:
         return 0
 
     load_app_environment()
+    if args.command == "local-model":
+        return local_cli.run(args)
     if args.command == "eval":
         runtime = create_baseline_runtime()
         result = evaluate_cases(args.fixture, runtime.adapter, EnglishLexicon.default())

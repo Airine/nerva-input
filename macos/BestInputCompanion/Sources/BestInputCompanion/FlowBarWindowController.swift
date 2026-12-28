@@ -6,6 +6,10 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
     private var state = FlowBarState()
     private let inputField = FlowInputField()
     private let rawTextLabel = NSTextField(labelWithString: "")
+    private let tabHint = NSTextField(labelWithString: "切换")
+    private let escapeHint = NSTextField(labelWithString: "取消")
+    private let groupTitle = NSTextField(labelWithString: "候选")
+    private let groupHint = NSTextField(labelWithString: "Tab 切换")
     private let candidateStack = NSStackView()
     private let statusLabel = NSTextField(labelWithString: "READY")
     private let engineLabel = NSTextField(labelWithString: "Local")
@@ -100,7 +104,16 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         }
         rawTextLabel.stringValue = state.rawInput
         statusLabel.stringValue = snapshot.candidates.isEmpty ? "RAW" : "IME"
-        engineLabel.stringValue = "IME"
+        engineLabel.stringValue = switch snapshot.ai {
+        case "deepseek": "DeepSeek · 云端"
+        case "local": "本地 AI"
+        default: "Rime"
+        }
+        tabHint.stringValue = snapshot.rewriteState == nil ? "切换" : "返回"
+        escapeHint.stringValue = snapshot.rewriteState == nil ? "取消" : "返回"
+        groupTitle.stringValue = snapshot.groupTitle
+        groupTitle.textColor = state.activeGroup == .rewrite ? FlowBarPalette.accent : FlowBarPalette.text1
+        groupHint.stringValue = snapshot.rewriteState == nil ? "⌃⇧Return 改写  ·  Tab 切换" : "Esc / Tab 返回原候选"
         updateCandidates()
     }
 
@@ -146,8 +159,8 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         }
     }
 
-    func switchCandidateGroup() {
-        state.switchCandidateGroup()
+    func selectNextCandidate() {
+        state.selectNextCandidate()
         statusLabel.stringValue = state.activeGroup == .baseline ? "BASELINE" : "REWRITE"
         updateCandidates()
     }
@@ -191,7 +204,7 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
             submitDefault()
             return true
         case #selector(NSResponder.insertTab(_:)):
-            switchCandidateGroup()
+            selectNextCandidate()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             cancel()
@@ -357,20 +370,15 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         head.spacing = 8
         head.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 7, right: 8)
 
-        let title = NSTextField(labelWithString: "DECODE / RERANK")
+        let title = groupTitle
         title.font = .systemFont(ofSize: 10.5, weight: .bold)
         title.textColor = FlowBarPalette.text1
 
-        let tag = NSTextField(labelWithString: "local")
-        tag.font = .systemFont(ofSize: 10, weight: .medium)
-        tag.textColor = FlowBarPalette.text3
-
-        let active = NSTextField(labelWithString: "●  Tab")
+        let active = groupHint
         active.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
         active.textColor = FlowBarPalette.accent
 
         head.addArrangedSubview(title)
-        head.addArrangedSubview(tag)
         head.addArrangedSubview(NSView())
         head.addArrangedSubview(active)
 
@@ -405,19 +413,15 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         footer.wantsLayer = true
         footer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.16).cgColor
 
-        for hint in [
-            ("Enter", "accept"),
-            ("1–9", "choose"),
-            ("Tab", "switch"),
-            ("Esc", "cancel")
-        ] {
-            footer.addArrangedSubview(makeHint(keys: hint.0, label: hint.1))
-        }
+        footer.addArrangedSubview(makeHint(keys: "Return", text: NSTextField(labelWithString: "上屏")))
+        footer.addArrangedSubview(makeHint(keys: "1–9", text: NSTextField(labelWithString: "选择")))
+        footer.addArrangedSubview(makeHint(keys: "Tab", text: tabHint))
+        footer.addArrangedSubview(makeHint(keys: "Esc", text: escapeHint))
 
         return footer
     }
 
-    private func makeHint(keys: String, label: String) -> NSView {
+    private func makeHint(keys: String, text: NSTextField) -> NSView {
         let row = NSStackView()
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -427,7 +431,6 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         key.font = .monospacedSystemFont(ofSize: 11, weight: .semibold)
         key.textColor = FlowBarPalette.text2
 
-        let text = NSTextField(labelWithString: label)
         text.font = .systemFont(ofSize: 11.5, weight: .regular)
         text.textColor = FlowBarPalette.text3
 
@@ -634,7 +637,7 @@ private final class FlowBarPanel: NSPanel {
         }
 
         if event.keyCode == 48 {
-            flowController?.switchCandidateGroup()
+            flowController?.selectNextCandidate()
             return
         }
 

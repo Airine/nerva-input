@@ -51,3 +51,7 @@ wrangler.*.local
 .pypirc
 *.dmg.blockmap
 *.notary*.json
+
+# User-managed model weights and resumable downloads
+*.[gG][gG][uU][fF]
+*.[gG][gG][uU][fF].*

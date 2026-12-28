@@ -1,3 +1,6 @@
+#if SWIFT_PACKAGE
+import BestInputTransport
+#endif
 import Foundation
 
 enum BestInputKeyCode {
@@ -75,18 +78,87 @@ enum BestInputSessionAction: Equatable {
 struct BestInputInputSession {
     private let decode: (String) -> [EngineCandidate]
     private(set) var composition = BestInputComposition()
+    private(set) var generation: UInt64 = 0
+    private var beforeRewrite: BestInputComposition?
+
+    var current: BestInputSessionAction {
+        .updateMarkedText(composition.markedText, composition.flowBarSnapshot)
+    }
+
+    mutating func beginRewrite() -> BestInputSessionAction {
+        guard !composition.isEmpty else { return .passThrough }
+        generation &+= 1
+        if let beforeRewrite { composition = beforeRewrite }
+        beforeRewrite = composition
+        composition.rewriteState = .loading
+        return current
+    }
+
+    mutating func enhanced(_ candidates: [EngineCandidate], status: String, for raw: String,
+                           generation expected: UInt64, rewrite: Bool) -> BestInputSessionAction {
+        guard generation == expected, !raw.isEmpty, raw == composition.rawInput else { return .passThrough }
+        if rewrite {
+            guard composition.rewriteState == .loading else { return .passThrough }
+            switch status {
+            case "ok" where !candidates.isEmpty:
+                composition.replaceCandidates(Array(candidates.prefix(2)))
+                composition.rewriteState = .ready
+            case "timeout": composition.rewriteState = .timeout
+            case "loading": composition.rewriteState = .warming
+            case "rejected": composition.rewriteState = .rejected
+            default: composition.rewriteState = .unavailable
+            }
+        } else {
+            guard composition.rewriteState == nil, status == "ok", !candidates.isEmpty else { return .passThrough }
+            composition.replaceCandidates(candidates)
+        }
+        return current
+    }
+
+    mutating func reset() {
+        generation &+= 1
+        composition = BestInputComposition()
+        beforeRewrite = nil
+    }
 
     init(decode: @escaping (String) -> [EngineCandidate]) {
         self.decode = decode
     }
 
-    mutating func updateCandidates(_ candidates: [EngineCandidate], for raw: String) -> BestInputSessionAction {
+    mutating func updateCandidates(_ candidates: [EngineCandidate], for raw: String, ai: String? = nil) -> BestInputSessionAction {
         guard !raw.isEmpty, raw == composition.rawInput, !candidates.isEmpty else { return .passThrough }
+        guard composition.rewriteState == nil || composition.rewriteState == .loading else { return .passThrough }
         composition.replaceCandidates(candidates)
+        composition.protectedTerms = candidates.first?.spans?.filter(\.protected).map(\.raw) ?? []
+        composition.ai = ai
+        if beforeRewrite != nil {
+            beforeRewrite = composition
+            beforeRewrite?.rewriteState = nil
+        }
         return .updateMarkedText(composition.markedText, composition.flowBarSnapshot)
     }
 
     mutating func handleText(_ string: String?, keyCode: Int) -> BestInputSessionAction {
+        if let beforeRewrite, keyCode == BestInputKeyCode.escape || keyCode == BestInputKeyCode.tab {
+            generation &+= 1
+            composition = beforeRewrite
+            self.beforeRewrite = nil
+            return current
+        }
+        let previous = composition.rawInput
+        let action = processKey(string, keyCode: keyCode)
+        if composition.rawInput != previous {
+            generation &+= 1
+            beforeRewrite = nil
+            composition.rewriteState = nil
+            composition.protectedTerms = []
+            composition.ai = nil
+            if !composition.isEmpty { return current }
+        }
+        return action
+    }
+
+    private mutating func processKey(_ string: String?, keyCode: Int) -> BestInputSessionAction {
         if keyCode == BestInputKeyCode.return {
             guard !composition.isEmpty else {
                 return .passThrough
@@ -111,6 +183,7 @@ struct BestInputInputSession {
                 return .passThrough
             }
 
+            generation &+= 1
             composition.selectNextCandidate()
             return .updateMarkedText(composition.markedText, composition.flowBarSnapshot)
         }

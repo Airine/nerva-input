@@ -53,7 +53,7 @@ def test_payload_scan_checks_configuration_filenames_markers_and_external_symlin
     asset = root / "app.asar"
     asset.write_bytes(b"public resources")
     assert distribution.inspect_payload(root) == 1
-    for name in (".env", ".env.local", ".wrangler", "wrangler.toml.local", "user.yaml", "identity.p12"):
+    for name in ("weights.GGUF", "model.gguf.part", ".env", ".env.local", ".wrangler", "wrangler.toml.local", "user.yaml", "identity.p12"):
         path = root / name
         path.touch()
         with pytest.raises(ValueError):

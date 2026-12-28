@@ -31,3 +31,12 @@ class DecodeResponse(BaseModel):
     candidates: list[dict]
     latency_ms: float
     status: str = "ok"
+
+
+class EnhancementRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    raw: str = Field(default="", max_length=2048)
+    text: str = Field(default="", max_length=8192)
+    candidates: list[str] = Field(default_factory=list, max_length=9)
+    protected_english_spans: list[str] = Field(default_factory=list, max_length=256)

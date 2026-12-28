@@ -35,6 +35,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let focusReader = AccessibilityFocusReader()
     private var hotkey: GlobalHotkey?
     private var receiver: FlowBarReceiver?
+    private var pipe: EnginePipe?
+
+    func applicationWillTerminate(_ notification: Notification) {
+        pipe?.shutdown()
+    }
     private var lastExternalFrontmostPID: pid_t?
 
     init(options: LaunchOptions) {
@@ -150,6 +155,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func observeFlowBarSnapshots() {
         let engine = EnginePipe(executable: BestInputCompanionApp.engine)
+        pipe = engine
         engine.submit(Data(#"{"raw":"wo"}"#.utf8)) { _ in }
         receiver = FlowBarReceiver(decode: engine.submit) { [weak self] payload in
             guard let payload,

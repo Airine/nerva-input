@@ -1,4 +1,4 @@
-from best_input_method.llm.deepseek import DeepSeekClient, DeepSeekSettings
+from best_input_method.llm.deepseek import DeepSeekClient, DeepSeekSettings, OpenAICompatClient
 from best_input_method.llm.reranker import (
     DeepSeekReranker,
     RerankResult,
@@ -6,6 +6,7 @@ from best_input_method.llm.reranker import (
 )
 
 __all__ = [
+    "OpenAICompatClient",
     "DeepSeekClient",
     "DeepSeekReranker",
     "DeepSeekSettings",

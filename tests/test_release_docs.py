@@ -57,7 +57,7 @@ def test_release_version_and_license_match_active_branch():
 @pytest.mark.skipif(not (ROOT / ".git").exists() or not shutil.which("git"), reason="Requires Git checkout")
 def test_ignored_release_inputs_and_outputs():
     private = {
-        ".release/test/release.dmg", ".release/test/SHA256SUMS.txt", "build/test/verification.json",
+        "weights.gguf", "weights.GGUF", "weights.gguf.part", ".release/test/release.dmg", ".release/test/SHA256SUMS.txt", "build/test/verification.json",
         "dist/example.whl", ".bim/env", ".env.local", "config/licensing.env",
         "apps/licensing-worker/.wrangler/state/cache", "apps/licensing-worker/wrangler.toml.local",
         "apps/licensing-worker/.dev.vars", "AuthKey_example.p8", "identity.p12", "verification.jwk",

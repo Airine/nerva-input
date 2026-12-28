@@ -41,6 +41,10 @@ bim eval fixtures/composition_cases.jsonl
 - 使用终端中的 `bim` 打开交互界面。Ctrl+L 请求重排，Ctrl+R 请求改写。输入变动后过期结果会被丢弃，网络失败可继续使用本地候选。
 - Ctrl+G 接数字复制候选，Ctrl+O 接数字复制改写。复制会更改剪贴板。Return 可以进入 tmux 目标选择，方向键选择，Return 确认，Esc 取消。若无可用目标，可能回退到复制。可在 `[tmux]` 设置 `send = false` 关闭发送。保留 `enter = false` 可避免向目标追加回车。
 
+## 原生本地 AI
+
+用 `bim local-model status` 检查模型和运行时。下载、启动、探活、60 条用例评测及原生输入法的云处理开关见 [本地 AI 指南](native-local-ai.md)。
+
 ## 本地服务与排障
 
 `bim serve --dry-run` 只校验地址和端口。需要调试协议时，在已配置 Rime 的终端运行 `bim serve`，再从另一个终端检查。

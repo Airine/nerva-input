@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import threading
@@ -20,6 +21,46 @@ class RimeBaselineAdapter(BaselineAdapter):
         self.command = os.path.expanduser(command) if command else shutil.which("best-input-rime-bridge")
         self._bridge_lock = threading.Lock()
         self.timeout_seconds = timeout_seconds
+        self._child: subprocess.Popen | None = None
+
+    def close(self) -> None:
+        with self._bridge_lock:
+            self._stop_bridge()
+
+    def _stop_bridge(self) -> None:
+        child, self._child = self._child, None
+        if child is not None:
+            with child:
+                child.stdin.close()
+                try:
+                    child.wait(timeout=0.15)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+
+    def _exchange(self, raw: str, env: dict[str, str]) -> list[str]:
+        if self._child is None:
+            self._child = subprocess.Popen(
+                [self.command, "--stream"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, env=env, bufsize=0,
+            )
+        child = self._child
+        deadline = perf_counter() + self.timeout_seconds
+        try:
+            child.stdin.write(raw.encode() + b"\n")
+            line = bytearray()
+            while len(line) <= 256 * 1024:
+                if not select.select([child.stdout], [], [], max(0, deadline - perf_counter()))[0]:
+                    raise RimeUnavailable("Rime bridge timed out.")
+                chunk = os.read(child.stdout.fileno(), 8192)
+                if not chunk:
+                    break
+                line.extend(chunk)
+                if line.endswith(b"\n"):
+                    return self._parse_candidates(line.decode())
+            raise RimeUnavailable("Rime bridge closed or sent an invalid frame.")
+        except (OSError, UnicodeError, RimeUnavailable):
+            self._stop_bridge()
+            raise
 
     def decode_pinyin(self, raw: str) -> BaselineResult:
         if not self.command or not shutil.which(self.command):
@@ -116,6 +157,8 @@ class RimeBaselineAdapter(BaselineAdapter):
         try:
             # Rime opens a mutable user database. Serialize requests to one bridge.
             with self._bridge_lock:
+                if via_stdin and os.environ.get("BEST_INPUT_METHOD_RIME_STREAM") == "1":
+                    return self._exchange(raw, child_env)
                 completed = subprocess.run(
                     [self.command, "--stdin" if via_stdin else raw],
                     input=raw if via_stdin else None,

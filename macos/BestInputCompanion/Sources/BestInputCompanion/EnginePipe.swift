@@ -1,54 +1,121 @@
 import BestInputTransport
 import Darwin
 import Foundation
-import os
-import Synchronization
 
-/// The engine only inherits two private pipes. Input never appears in an argument, file or URL.
-final class EnginePipe: Sendable {
+/// All mutable state and pipe writes live on queue. Reads never wait for a model reply.
+/// The engine owns llama-server for exactly the lifetime of the Companion's input pipe.
+final class EnginePipe: @unchecked Sendable {
     private struct Query: Sendable {
-        let data: Data
+        let frame: EngineFrame
         let reply: DecodeReply
     }
 
-    private let pending = OSAllocatedUnfairLock(initialState: Optional<Query>.none)
     private let queue = DispatchQueue(label: "com.bestinput.companion.decode", qos: .userInitiated)
-    private let child = Mutex<EngineProcess?>(nil)
     private let executable: URL
+    private let home: URL
+    private var child: EngineProcess?
+    private var stream = UUID()
+    private var buffer = Data()
+    private var replies: [UUID: DecodeReply] = [:]
+    private var decoding: UUID?
+    private var next: Query?
 
-    init(executable: URL) {
+    init(executable: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.executable = executable
+        self.home = home
     }
 
-    /// Keep at most one in-flight query and the newest queued composition.
     func submit(_ data: Data, reply: @escaping DecodeReply) {
-        let replaced = pending.withLock { next in
-            let prior = next
-            next = Query(data: data, reply: reply)
-            return prior
+        queue.async { [self] in
+            let frame: EngineFrame
+            if let tagged = try? JSONDecoder().decode(EngineFrame.self, from: data) {
+                frame = tagged
+            } else if let legacy = try? JSONDecoder().decode([String: String].self, from: data),
+                      legacy.count == 1, let raw = legacy["raw"] {
+                var decode = EngineFrame(.decode)
+                decode.body.raw = raw
+                frame = decode
+            } else {
+                reply(nil)
+                return
+            }
+            let query = Query(frame: frame, reply: reply)
+            if frame.path == .decode, decoding != nil {
+                next?.reply(nil)
+                next = query
+            } else {
+                write(query)
+            }
         }
-        if let replaced {
-            replaced.reply(nil)
+    }
+
+    func shutdown() {
+        queue.sync { reset() }
+    }
+
+    private func write(_ query: Query) {
+        let id = query.frame.id
+        guard replies.count < 16, replies[id] == nil,
+              let data = try? JSONEncoder().encode(query.frame), data.count < 64 * 1024 else {
+            query.reply(nil)
             return
         }
-        queue.async { [self] in
-            let request = pending.withLock { next in
-                defer { next = nil }
-                return next
-            }
-            guard let request else { return }
-            let answer = child.withLock { engine -> Data? in
-                do {
-                    if engine == nil { engine = try EngineProcess(executable: executable) }
-                    return try engine?.exchange(request.data)
-                } catch {
-                    // EOF, timeout and malformed frames discard the child. Retry on the next key.
-                    engine = nil
-                    return nil
+        let cold = child == nil
+        replies[id] = query.reply
+        if query.frame.path == .decode { decoding = id }
+        do {
+            if child == nil {
+                let generation = stream
+                child = try EngineProcess(executable: executable, home: home, nativeAI: true)
+                child?.observe { [weak self] bytes in
+                    self?.queue.async { [weak self] in
+                        guard let self, self.stream == generation else { return }
+                        self.receive(bytes)
+                    }
                 }
             }
-            request.reply(answer)
+            try child?.write(data, deadline: ProcessInfo.processInfo.systemUptime + 0.5)
+            queue.asyncAfter(deadline: .now() + (cold ? 50 : 4)) { [weak self] in
+                guard let self, self.replies[id] != nil else { return }
+                self.reset()
+            }
+        } catch {
+            reset()
         }
+    }
+
+    private func receive(_ bytes: Data) {
+        guard !bytes.isEmpty else { reset(); return }
+        buffer.append(bytes)
+        while let end = buffer.firstIndex(of: 10) {
+            let line = Data(buffer[..<end])
+            buffer.removeSubrange(...end)
+            guard line.count <= 256 * 1024,
+                  let id = try? JSONDecoder().decode(ResponseID.self, from: line).id,
+                  let reply = replies.removeValue(forKey: id) else { reset(); return }
+            reply(line)
+            if id == decoding {
+                decoding = nil
+                if let queued = next {
+                    next = nil
+                    write(queued)
+                }
+            }
+        }
+        if buffer.count > 256 * 1024 { reset() }
+    }
+
+    private struct ResponseID: Decodable { let id: UUID }
+
+    private func reset() {
+        stream = UUID()
+        replies.values.forEach { $0(nil) }
+        replies.removeAll()
+        decoding = nil
+        next?.reply(nil)
+        next = nil
+        buffer = Data()
+        child = nil
     }
 }
 
@@ -59,10 +126,18 @@ final class EngineProcess {
     private let output = Pipe()
     private var cold = true
 
-    init(executable: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) throws {
+    init(executable: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser, nativeAI: Bool = false) throws {
         process.executableURL = executable
         process.arguments = ["--stdio"]
         process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+        if nativeAI {
+            for key in ["BEST_INPUT_METHOD_AI", "BEST_INPUT_METHOD_LOCAL_MODEL", "BEST_INPUT_METHOD_LLAMA_SERVER",
+                        "BEST_INPUT_METHOD_GGUF", "BEST_INPUT_METHOD_IDLE_SECONDS"] {
+                process.environment?[key] = ProcessInfo.processInfo.environment[key]
+            }
+        } else {
+            process.environment?["BEST_INPUT_METHOD_AI"] = "offline"
+        }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -75,11 +150,20 @@ final class EngineProcess {
         try process.run()
     }
 
+    func observe(_ receive: @escaping @Sendable (Data) -> Void) {
+        output.fileHandleForReading.readabilityHandler = { handle in
+            receive(handle.availableData)
+        }
+    }
+
     deinit {
+        output.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
         guard process.isRunning else { return }
         let pid = process.processIdentifier
         guard pid > 0 else { return }
+        // Give EOF time to release the local model and the persistent Rime bridge.
+        guard exited.wait(timeout: .now() + .milliseconds(550)) == .timedOut, process.isRunning else { return }
         process.terminate()
         // A broken decoder may ignore both EOF and SIGTERM. Bound teardown on
         // the private decode queue and target only this child, never its group.
@@ -90,12 +174,10 @@ final class EngineProcess {
         }
     }
 
-    func exchange(_ data: Data) throws -> Data {
+    func write(_ data: Data, deadline: TimeInterval) throws {
         guard process.isRunning, !data.isEmpty, data.count < 64 * 1024, !data.contains(10) else {
             throw CocoaError(.coderInvalidValue)
         }
-        let deadline = ProcessInfo.processInfo.systemUptime + (cold ? 50 : 4)
-        cold = false
         let writer = input.fileHandleForWriting.fileDescriptor
         try (data + [10]).withUnsafeBytes { buffer in
             guard let start = buffer.baseAddress else { throw CocoaError(.fileWriteUnknown) }
@@ -108,6 +190,12 @@ final class EngineProcess {
                 position += count
             }
         }
+    }
+
+    func exchange(_ data: Data) throws -> Data {
+        let deadline = ProcessInfo.processInfo.systemUptime + (cold ? 50 : 4)
+        cold = false
+        try write(data, deadline: deadline)
         let reader = output.fileHandleForReading.fileDescriptor
         var buffer = [UInt8](repeating: 0, count: 8192)
         var message = Data()

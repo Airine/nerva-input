@@ -3,6 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 python -m pytest -q
+export NERVA_TEST_PYTHON="${NERVA_TEST_PYTHON:-$(python -c 'import sys; print(sys.executable)')}"
 for package in BestInputIME BestInputCompanion BestInputTransport BestInputSetup; do
   swift test --package-path "$ROOT/macos/$package" -j 3
 done

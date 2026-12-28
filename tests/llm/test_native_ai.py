@@ -1,0 +1,229 @@
+import asyncio
+from collections import Counter
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import select
+import subprocess
+import sys
+import time
+
+import httpx
+import pytest
+
+from best_input_method.__main__ import main
+from best_input_method.llm.deepseek import OpenAICompatClient
+from best_input_method.llm.models import Model, download
+from best_input_method.llm.operations import checked_candidates, completion, valid_shape
+from best_input_method.llm.runtime import ModelHost
+from best_input_method.service.models import EnhancementRequest
+from best_input_method.service.server import EngineService
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+def test_verified_resume_and_idempotent_download(tmp_path):
+    binary = b"tiny synthetic model"
+    model = Model("test", "rev", len(binary), sha256(binary).hexdigest())
+    part = tmp_path / (model.filename + ".part")
+    part.write_bytes(binary[:4])
+
+    def handler(request):
+        assert request.headers["range"] == "bytes=4-"
+        return httpx.Response(206, content=binary[4:], headers={
+            "Content-Range": f"bytes 4-{len(binary) - 1}/{len(binary)}",
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        assert download(model, tmp_path, http).read_bytes() == binary
+        assert model.verified(download(model, tmp_path, http))
+        assert not part.exists()
+
+
+def test_bad_checksum_never_published_and_ignored_range_restarts(tmp_path):
+    model = Model("test", "rev", 4, sha256(b"GGUF").hexdigest())
+    part = tmp_path / (model.filename + ".part")
+    for response in (httpx.Response(206, content=b"UF"), httpx.Response(200, content=b"bad!")):
+        part.write_bytes(b"GG")
+        with httpx.Client(transport=httpx.MockTransport(lambda req: response)) as http:
+            with pytest.raises(ValueError):
+                download(model, tmp_path, http)
+            assert not (tmp_path / model.filename).exists()
+    part.write_bytes(b"x")
+    with httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, content=b"GGUF"))) as http:
+        assert model.verified(download(model, tmp_path, http))
+
+
+def test_no_key_local_and_cloud_only_by_explicit_choice(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture-only")
+    local = OpenAICompatClient(local_port=12345)
+    assert local.is_configured and local.headers == {}
+    assert local.url == "http://127.0.0.1:12345/v1/chat/completions"
+    body = completion(local, "/rerank", EnhancementRequest(raw="wo code review", candidates=["我 code review"]))
+    assert body["id_slot"] == 1 and body["max_tokens"] < 100
+    assert json.loads(body["messages"][1]["content"])["protected_english_spans"] == ["code review"]
+    assert "notes" not in json.dumps(body)
+    assert ModelHost(None).client is None
+    monkeypatch.setenv("BEST_INPUT_METHOD_AI", "offline")
+    host = ModelHost(None)
+    assert host.client is None and host.server is None
+    monkeypatch.setenv("BEST_INPUT_METHOD_AI", "deepseek")
+    assert not ModelHost(None).client.local
+    monkeypatch.setenv("BEST_INPUT_METHOD_AI", "unknown")
+    assert ModelHost(None).client is None
+
+
+def test_validation_filters_translation_wrong_case_and_missing_conditions():
+    source = "如果断网，就保留 NervaKit 原文"
+    req = EnhancementRequest(raw="ruguoduanwang", candidates=[source, "保留原文"], text=source,
+                             protected_english_spans=["NervaKit"])
+    for bad in ["Keep NervaKit offline", "如果断网，就保留原文", "如果断网，保留 nervakit", "如果断网，保留 NervaKit2", "保留 NervaKit 原文",
+                "<think>如果断网，就保留 NervaKit 原文"]:
+        assert not checked_candidates("/rewrite", req, {"rewrites": [bad]})
+        assert not checked_candidates("/rerank", req, {"ranked": [2], "generated": [bad]})
+    assert not valid_shape("/rerank", {"ranked": [True], "generated": []})
+    assert not valid_shape("/rewrite", {"rewrites": ["a", "b", "c"]})
+    assert not valid_shape("/rerank", {"ranked": [], "generated": [], "notes": "x"})
+    assert checked_candidates("/rewrite", req, {"rewrites": [source + "。"]})
+    assert checked_candidates("/rerank", req, {"ranked": [], "generated": [source + "。"]})[0].source == "llm_generated"
+
+
+def test_service_preserves_rime_when_disabled():
+    service = EngineService.for_test()
+    for route in ["/rewrite", "/rerank"]:
+        assert service.handle("POST", route, b"{}")[0] == 400
+    status, data = service.handle("POST", "/rerank", b'{"raw":"ni","candidates":["ni"]}')
+    assert status == 200 and data["status"] == "unavailable" and data["candidates"][0]["text"] == "ni"
+
+
+async def test_wall_clock_timeout_keeps_original_candidates():
+    async def slow(request):
+        await asyncio.sleep(10)
+
+    client = OpenAICompatClient(local_port=1)
+    client.settings.timeout_seconds = 0.03
+    async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as http:
+        _, data = await EngineService.for_test().enhance(
+            "/rerank", b'{"raw":"ni","candidates":["ni"]}', client, http
+        )
+    assert data["status"] == "timeout" and data["candidates"][0]["text"] == "ni"
+
+
+def wait_for(path):
+    deadline = time.monotonic() + 4
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert path.exists()
+
+
+def test_stdio_mock_server_cancel_concurrency_and_eof_cleanup(tmp_path):
+    (tmp_path / "synthetic.gguf").touch()
+    proc = subprocess.Popen([sys.executable, FIXTURES / "pipe_engine.py", "--stdio"],
+                            env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+
+    def send(ident, path, **body):
+        proc.stdin.write(json.dumps(dict(id=ident, path=path, body=body)).encode() + b"\n")
+
+    def receive():
+        assert select.select([proc.stdout], [], [], 5)[0]
+        return json.loads(proc.stdout.readline())
+
+    try:
+        proc.stdin.write(b'{"raw":"wo"}\n')
+        assert "id" not in receive()
+        wait_for(tmp_path / "warm-1")
+        for i in range(30):
+            send(str(i), "/decode", raw="wo")
+            if receive()["ai"] == "local":
+                break
+            time.sleep(0.02)
+        send("r1", "/rerank", raw="slow", candidates=["我"])
+        wait_for(tmp_path / "started")
+        send("d2", "/decode", raw="wozaixie code review")
+        assert receive()["candidates"][0]["text"] == "我在写 code review"
+        send("w", "/rewrite", text="我在写 code review")
+        assert receive()["candidates"][0]["text"] == "我在写 code review。"
+        send("c", "/cancel", target="r1")
+        assert receive()["status"] == "cancelled" and receive()["id"] == "c"
+        wait_for(tmp_path / "disconnected")
+        send("r2", "/rerank", raw="wo", candidates=["握", "我"])
+        result = receive()
+        assert result["id"] == "r2" and [c["text"] for c in result["candidates"]] == ["我", "握"]
+        send("r3", "/rerank", raw="slow", candidates=["我"])
+        assert receive()["status"] == "timeout"
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=5)
+    assert proc.returncode == 0
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "server.pid").read_text()), 0)
+
+
+async def test_host_releases_idle_server_and_wakes_for_new_activity(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    weights = tmp_path / "synthetic.gguf"
+    weights.touch()
+    monkeypatch.setenv("BEST_INPUT_METHOD_GGUF", str(weights))
+    monkeypatch.setenv("BEST_INPUT_METHOD_LLAMA_SERVER", str(FIXTURES / "mock_llama_server.py"))
+    async with httpx.AsyncClient(trust_env=False) as http:
+        host = ModelHost(http)
+        host.idle = 0.3
+        try:
+            for _ in range(2):
+                host.touch()
+                async with asyncio.timeout(5):
+                    while not host.client:
+                        await asyncio.sleep(0.01)
+                    pid = int((tmp_path / "server.pid").read_text())
+                    while host.status != "unavailable":
+                        await asyncio.sleep(0.01)
+                with pytest.raises(ProcessLookupError):
+                    os.kill(pid, 0)
+        finally:
+            await host.close()
+
+
+def test_benchmark_fixture_and_mock_streams(monkeypatch, tmp_path, capsys):
+    cases = [json.loads(line) for line in Path("fixtures/local_ai.jsonl").read_text().splitlines()]
+    assert len(cases) == 60 and set(Counter(case["group"] for case in cases).values()) == {10}
+    monkeypatch.setenv("HOME", str(tmp_path))
+    weights = tmp_path / "synthetic.gguf"
+    weights.touch()
+    monkeypatch.setenv("BEST_INPUT_METHOD_GGUF", str(weights))
+    monkeypatch.setenv("BEST_INPUT_METHOD_LLAMA_SERVER", str(FIXTURES / "mock_llama_server.py"))
+    assert main(["local-model", "benchmark"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    for route in ("/rewrite", "/rerank"):
+        assert report["results"][route]["ttft_ms"]["n"] == 30
+        assert report["results"][route]["schema"] == 30
+
+
+def test_model_management_only_builds_the_required_download_proxy(monkeypatch):
+    from best_input_method.llm import cli
+
+    monkeypatch.setattr(cli, "getproxies", lambda: {"https": "http://127.0.0.1:1", "all": "socks5://127.0.0.1:2"})
+    with cli.download_client() as http:
+        assert not http.trust_env
+
+
+async def test_byok_route_has_no_local_llama_options(monkeypatch):
+    monkeypatch.setenv("BEST_INPUT_METHOD_AI", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-only")
+
+    async def respond(request):
+        data = json.loads(request.content)
+        assert data["response_format"] == {"type": "json_object"}
+        assert data["thinking"]["type"] == "disabled"
+        assert "id_slot" not in data and "cache_prompt" not in data
+        assert request.headers["authorization"] == "Bearer synthetic-only"
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"rewrites":["我在写 API。"]}'}}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        host = ModelHost(http)
+        code, result = await EngineService.for_test().enhance(
+            "/rewrite", json.dumps({"text": "我在写 API"}).encode(), host.client, http
+        )
+        assert code == 200 and result["candidates"][0]["text"] == "我在写 API。"

@@ -1,9 +1,11 @@
+import asyncio
 import json
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from time import perf_counter
 
+import httpx
 from pydantic import ValidationError
 
 from best_input_method.baseline import (
@@ -13,7 +15,9 @@ from best_input_method.baseline import (
 )
 from best_input_method.engine import CompositionEngine
 from best_input_method.lexicon import EnglishLexicon
-from best_input_method.service.models import DecodeRequest, DecodeResponse
+from best_input_method.llm.deepseek import OpenAICompatClient
+from best_input_method.llm.operations import PROMPTS, checked_candidates, completion
+from best_input_method.service.models import DecodeRequest, DecodeResponse, EnhancementRequest
 
 
 class EngineService:
@@ -22,7 +26,9 @@ class EngineService:
         baseline: BaselineAdapter,
         lexicon: EnglishLexicon,
         baseline_name: str = "mock",
+        client: OpenAICompatClient | None = None,
     ) -> None:
+        self.client = client
         self.baseline_name = baseline_name
         self.engine = CompositionEngine(baseline, lexicon)
 
@@ -45,7 +51,47 @@ class EngineService:
         if method == "POST" and path == "/decode":
             return self._handle_decode(body)
 
+        if method == "POST" and path in PROMPTS:
+            return asyncio.run(self.enhance(path, body, self.client))
+
         return 404, {"status": "not_found"}
+
+    async def enhance(self, path: str, body: bytes, client: OpenAICompatClient | None,
+                      http: httpx.AsyncClient | None = None, unavailable: str = "unavailable") -> tuple[int, dict]:
+        try:
+            request = EnhancementRequest.model_validate_json(body)
+            if path == "/rerank" and (not request.raw or not request.candidates):
+                raise ValueError
+            if path == "/rewrite" and not request.text:
+                raise ValueError
+            if any(not t or len(t) > 8192 for t in request.candidates):
+                raise ValueError
+        except ValueError:
+            return 400, {"status": "bad_request", "candidates": []}
+
+        start = perf_counter()
+        candidates = [{"text": t, "source": "baseline"} for t in request.candidates] if path == "/rerank" else []
+        status = unavailable
+        if client and client.is_configured:
+            try:
+                timeout = 0.65 if path == "/rerank" else 2.5
+                async with asyncio.timeout(min(timeout, client.settings.timeout_seconds)):
+                    payload = completion(client, path, request)
+                    if http is None:
+                        async with httpx.AsyncClient(trust_env=False) as temporary:
+                            result = await client.request(temporary, payload)
+                    else:
+                        result = await client.request(http, payload)
+                    accepted = checked_candidates(path, request, result)
+                    status = "rejected"
+                    if accepted:
+                        candidates = [{"text": c.text, "source": c.source} for c in accepted]
+                        status = "ok"
+            except (TimeoutError, httpx.TimeoutException):
+                status = "timeout"
+            except (httpx.HTTPError, ValueError, RuntimeError, OSError):
+                status = "unavailable"
+        return 200, {"candidates": candidates, "status": status, "latency_ms": (perf_counter() - start) * 1000}
 
     def _handle_decode(self, body: bytes) -> tuple[int, dict]:
         try:

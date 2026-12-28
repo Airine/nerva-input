@@ -37,47 +37,86 @@ class DeepSeekSettings(BaseModel):
         )
 
 
-class DeepSeekClient:
+class OpenAICompatClient:
+    """A fixed loopback port or explicit BYOK settings. Never infer cloud consent from a key."""
+
     def __init__(
         self,
         settings: DeepSeekSettings | None = None,
         http_client: httpx.Client | None = None,
+        *,
+        local_port: int | None = None,
+        session_token: str | None = None,
     ) -> None:
-        self.settings = settings or DeepSeekSettings.from_env()
+        self.local = local_port is not None
+        if self.local:
+            if settings or type(local_port) is not int or not 1 <= local_port <= 65535:
+                raise ValueError("Expected a loopback port")
+            self.settings = DeepSeekSettings(
+                base_url=f"http://127.0.0.1:{local_port}/v1", model="local", api_key=session_token,
+            )
+        else:
+            self.settings = settings or DeepSeekSettings.from_env()
         self._http_client = http_client
 
     @property
     def is_configured(self) -> bool:
-        return bool(self.settings.api_key)
+        return self.local or bool(self.settings.api_key)
 
     def chat_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
-        if not self.settings.api_key:
+        if not self.is_configured:
             raise RuntimeError("DEEPSEEK_API_KEY is not configured.")
 
         if self._http_client is not None:
             return self._post(self._http_client, system_prompt, user_prompt)
-        with httpx.Client(timeout=self.settings.timeout_seconds) as client:
+        with httpx.Client(timeout=self.settings.timeout_seconds, trust_env=False) as client:
             return self._post(client, system_prompt, user_prompt)
 
+    @property
+    def url(self) -> str:
+        return f"{self.settings.base_url.rstrip('/')}/chat/completions"
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.settings.api_key}"} if self.settings.api_key else {}
+
+    def body(self, system_prompt: str, user_prompt: str, *, slot: int = 0,
+             schema: dict | None = None, max_tokens: int = 700, stream: bool = False) -> dict:
+        payload = {
+            "model": self.settings.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+            "max_tokens": max_tokens,
+            "stream": stream,
+        }
+        if self.local:
+            payload.update(cache_prompt=True, id_slot=slot, temperature=0.1,
+                           chat_template_kwargs={"enable_thinking": False})
+            if schema:
+                payload["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": ("rewrite", "rerank")[slot], "strict": True, "schema": schema},
+                }
+        else:
+            payload["thinking"] = {"type": "disabled"}
+        return payload
+
     def _post(self, client: httpx.Client, system_prompt: str, user_prompt: str) -> dict[str, Any]:
-        response = client.post(
-            f"{self.settings.base_url.rstrip('/')}/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self.settings.api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": self.settings.model,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "thinking": {"type": "disabled"},
-                "response_format": {"type": "json_object"},
-                "max_tokens": 700,
-                "stream": False,
-            },
-        )
+        response = client.post(self.url, headers=self.headers, json=self.body(system_prompt, user_prompt))
+        return self.parse(response)
+
+    async def request(self, client: httpx.AsyncClient, body: dict) -> dict:
+        # Task.cancel() unwinds httpx's async response stream, disconnecting the slot.
+        if not self.is_configured:
+            raise ValueError("Missing model settings")
+        response = await client.post(self.url, headers=self.headers, json=body)
+        return self.parse(response)
+
+    @staticmethod
+    def parse(response: httpx.Response) -> dict:
         response.raise_for_status()
         try:
             content = response.json()["choices"][0]["message"]["content"]
@@ -87,3 +126,7 @@ class DeepSeekClient:
             return payload
         except (ValueError, TypeError, KeyError, IndexError, RecursionError):
             raise ValueError("Invalid DeepSeek JSON response.") from None
+
+
+# Historical import used by the TUI.
+DeepSeekClient = OpenAICompatClient
