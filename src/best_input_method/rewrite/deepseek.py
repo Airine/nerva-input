@@ -1,3 +1,4 @@
+from collections import Counter
 import json
 import re
 from typing import Protocol
@@ -42,6 +43,12 @@ class DeepSeekRewriteProvider:
         if not isinstance(items, list):
             return []
         required = cls._required_phrases(source_text)
+        clauses = [cls._compact(t) for t in re.findall(
+            r"(?:如果|只有|除非|只要|一旦|仅当|因为)[^，。！？,!?；;：、:\n]{1,48}?(?=[，。！？,!?；;：、:]|才|就|否则|$)",
+            source_text,
+        )]
+        original = cls._compact(source_text)
+        han = Counter(c for c in original if cls._contains_chinese(c))
         for item in items:
             if not isinstance(item, str) or len(item) > 8192 or any(ord(ch) < 32 for ch in item):
                 continue
@@ -50,12 +57,26 @@ class DeepSeekRewriteProvider:
                 continue
             if source_has_chinese and not cls._contains_chinese(rewrite):
                 continue
+            compact = cls._compact(rewrite)
             if rewrite in rewrites or any(phrase not in rewrite for phrase in required):
                 continue
+            if any(clause not in compact for clause in clauses):
+                continue
+            if source_has_chinese:
+                if not 0.5 * len(original) <= len(compact) <= max(4, 2 * len(original)):
+                    continue
+                # Multiset overlap prevents filler or repeated characters from
+                # satisfying a long Chinese input. Permit short polite variants.
+                if sum((han & Counter(compact)).values()) < 0.4 * sum(han.values()):
+                    continue
             rewrites.append(rewrite)
             if len(rewrites) == 2:
                 break
         return rewrites
+
+    @staticmethod
+    def _compact(text: str) -> str:
+        return re.sub(r"[，。！？,!?；;：、:\s]", "", text)
 
     @staticmethod
     def _contains_chinese(text: str) -> bool:
@@ -64,10 +85,7 @@ class DeepSeekRewriteProvider:
     @staticmethod
     def _required_phrases(source_text: str) -> list[str]:
         phrases = [term for term in ("性能优化", "句子一长", "卡顿") if term in source_text]
-        # Preserve explicit conditional clauses and numeric constraints even outside
-        # the regression vocabulary. Failing closed keeps the original selectable.
-        clauses = r"(?:如果|只有|除非|只要|一旦|仅当|因为)[^，。！？,!?；;\n]{1,48}?(?=[，。！？,!?；;]|才|就|否则|$)"
-        phrases.extend(re.findall(clauses, source_text))
+        # Keep numbers and English terms exact even when punctuation in clauses changes.
         phrases.extend(re.findall(r"\d+(?:\.\d+)?%?", source_text))
         for term in EnglishLexicon.default().phrases:
             pattern = r"(?<![A-Za-z0-9_])" + re.escape(term) + r"(?![A-Za-z0-9_])"

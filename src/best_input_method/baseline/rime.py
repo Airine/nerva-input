@@ -38,6 +38,8 @@ class RimeBaselineAdapter(BaselineAdapter):
                     child.kill()
 
     def _exchange(self, raw: str, env: dict[str, str]) -> list[str]:
+        if self._child is not None and self._child.poll() is not None:
+            self._stop_bridge()
         if self._child is None:
             self._child = subprocess.Popen(
                 [self.command, "--stream"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

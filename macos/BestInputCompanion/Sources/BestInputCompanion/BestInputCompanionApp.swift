@@ -36,6 +36,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkey: GlobalHotkey?
     private var receiver: FlowBarReceiver?
     private var pipe: EnginePipe?
+    private var termination: DispatchSourceSignal?
 
     func applicationWillTerminate(_ notification: Notification) {
         pipe?.shutdown()
@@ -154,6 +155,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func observeFlowBarSnapshots() {
+        // launchctl bootout does not send applicationWillTerminate.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { [weak self] in
+            self?.pipe?.shutdown()
+            exit(EXIT_SUCCESS)
+        }
+        termination = source
+        source.resume()
         let engine = EnginePipe(executable: BestInputCompanionApp.engine)
         pipe = engine
         engine.submit(Data(#"{"raw":"wo"}"#.utf8)) { _ in }

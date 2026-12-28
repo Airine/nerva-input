@@ -65,6 +65,24 @@ final class EnhancementTests: XCTestCase {
         }
     }
 
+    func testImmediateCommitDuringRewriteWaitsForPendingBaselineOnly() {
+        var input = BestInputInputSession { _ in [] }
+        _ = input.handleText("wo", keyCode: 0)
+        _ = input.beginRewrite()
+        let pending = PendingDecode()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.01) {
+            pending.finish([EngineCandidate(text: "我", source: "baseline", score: 1)])
+        }
+        XCTAssertTrue(input.resolvePending(pending))
+        XCTAssertEqual(input.handleText(nil, keyCode: 36), .commit("我"))
+
+        _ = input.handleText("wo", keyCode: 0)
+        _ = input.beginRewrite()
+        _ = input.enhanced([rewritten], status: "ok", for: "wo", generation: input.generation, rewrite: true)
+        XCTAssertFalse(input.resolvePending(pending))
+        XCTAssertEqual(input.handleText(nil, keyCode: 36), .commit("我。"))
+    }
+
     func testUnavailableAndTimeoutKeepRealCandidatesEvenWhenDecodeWasPending() {
         for status in ["timeout", "unavailable", "rejected"] {
             var input = BestInputInputSession { _ in [] }

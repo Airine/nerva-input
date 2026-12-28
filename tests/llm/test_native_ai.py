@@ -82,12 +82,12 @@ def test_validation_filters_translation_wrong_case_and_missing_conditions():
     for bad in ["Keep NervaKit offline", "如果断网，就保留原文", "如果断网，保留 nervakit", "如果断网，保留 NervaKit2", "保留 NervaKit 原文",
                 "<think>如果断网，就保留 NervaKit 原文"]:
         assert not checked_candidates("/rewrite", req, {"rewrites": [bad]})
-        assert not checked_candidates("/rerank", req, {"ranked": [2], "generated": [bad]})
+        assert not checked_candidates("/rerank", req, {"ranked": [2], "generated": [bad]}, cloud=True)
     assert not valid_shape("/rerank", {"ranked": [True], "generated": []})
     assert not valid_shape("/rewrite", {"rewrites": ["a", "b", "c"]})
     assert not valid_shape("/rerank", {"ranked": [], "generated": [], "notes": "x"})
     assert checked_candidates("/rewrite", req, {"rewrites": [source + "。"]})
-    assert checked_candidates("/rerank", req, {"ranked": [], "generated": [source + "。"]})[0].source == "llm_generated"
+    assert checked_candidates("/rerank", req, {"ranked": [], "generated": [source + "。"]}, cloud=True)[0].source == "llm_generated"
 
 
 def test_service_preserves_rime_when_disabled():
@@ -196,6 +196,10 @@ def test_benchmark_fixture_and_mock_streams(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("BEST_INPUT_METHOD_LLAMA_SERVER", str(FIXTURES / "mock_llama_server.py"))
     assert main(["local-model", "benchmark"]) == 0
     report = json.loads(capsys.readouterr().out)
+    rank = report["results"]["/rerank"]
+    assert rank["promotion_hits"] == rank["promotion_needed"] == 24
+    assert rank["keep_hits"] == 0 and rank["keep_needed"] == 6 and rank["top1_hits"] == 24
+    assert rank["terms"] == rank["with_terms"] == 11
     for route in ("/rewrite", "/rerank"):
         assert report["results"][route]["ttft_ms"]["n"] == 30
         assert report["results"][route]["schema"] == 30
@@ -227,3 +231,102 @@ async def test_byok_route_has_no_local_llama_options(monkeypatch):
             "/rewrite", json.dumps({"text": "我在写 API"}).encode(), host.client, http
         )
         assert code == 200 and result["candidates"][0]["text"] == "我在写 API。"
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 9])
+def test_local_pick_is_numbered_bounded_and_stable(count):
+    candidates = [f"第{i}项" for i in range(1, count + 1)]
+    req = EnhancementRequest(raw="di", candidates=candidates)
+    body = completion(OpenAICompatClient(local_port=1), "/rerank", req)
+    schema = body["response_format"]["json_schema"]
+    assert schema["strict"] and body["max_tokens"] == 12
+    assert schema["schema"] == {
+        "type": "object", "required": ["pick"], "additionalProperties": False,
+        "properties": {"pick": {"type": "integer", "minimum": 1, "maximum": count}},
+    }
+    assert json.loads(body["messages"][1]["content"])["candidates"] == {
+        str(i): text for i, text in enumerate(candidates, 1)
+    }
+    for index in range(count):
+        result = checked_candidates("/rerank", req, {"pick": index + 1})
+        assert [c.text for c in result] == [candidates[index], *candidates[:index], *candidates[index + 1:]]
+    for bad in [False, True, 0, -1, count + 1, 1.0, "1", [], None]:
+        assert not checked_candidates("/rerank", req, {"pick": bad})
+    assert not checked_candidates("/rerank", req, {"pick": 1, "notes": ""})
+    assert not checked_candidates("/rerank", req, {"ranked": [1], "generated": []})
+
+
+def test_trusted_decodings_can_correct_conditional_typos_but_generated_text_is_checked():
+    req = EnhancementRequest(raw="ruguo CI", protected_english_spans=["CI"], candidates=[
+        "如果 CI 为通过，就别合并", "如果 CI 未通过，就别合并", "如果 CIO 未通过，就别合并",
+    ])
+    assert checked_candidates("/rerank", req, {"pick": 2})[0].text == req.candidates[1]
+    assert not checked_candidates("/rerank", req, {"pick": 3})
+    cloud = {"ranked": [2], "generated": ["CI 通过了，可以合并"]}
+    result = checked_candidates("/rerank", req, cloud, cloud=True)
+    assert result[0].text == req.candidates[1] and len(result) == 3
+
+
+async def test_out_of_range_model_reply_preserves_all_baseline_candidates():
+    def reply(request):
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"pick":3}'}}]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as http:
+        _, result = await EngineService.for_test().enhance(
+            "/rerank", json.dumps({"raw": "wo", "candidates": ["握", "我"]}).encode(),
+            OpenAICompatClient(local_port=1), http,
+        )
+    assert result["status"] == "rejected" and [c["text"] for c in result["candidates"]] == ["握", "我"]
+
+
+@pytest.mark.parametrize("during_warmup", [True, False])
+async def test_malformed_warmup_and_live_server_crash_back_off(tmp_path, monkeypatch, during_warmup):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    weights = tmp_path / "synthetic.gguf"
+    weights.touch()
+    monkeypatch.setenv("BEST_INPUT_METHOD_GGUF", str(weights))
+    monkeypatch.setenv("BEST_INPUT_METHOD_LLAMA_SERVER", str(FIXTURES / "mock_llama_server.py"))
+    if during_warmup:
+        (tmp_path / "broken-warmup").touch()
+    async with httpx.AsyncClient(trust_env=False) as http:
+        host = ModelHost(http)
+        try:
+            host.touch()
+            async with asyncio.timeout(10):
+                while host.status == "loading":
+                    await asyncio.sleep(0.01)
+                pid = int((tmp_path / "server.pid").read_text())
+                if not during_warmup:
+                    assert host.client and host.status == "ok"
+                    import signal
+                    os.kill(pid, signal.SIGKILL)
+                await host._task
+            task = host._task
+            assert host.client is None and host.status == "unavailable"
+            assert 28 < host._retry_at - time.monotonic() <= 30
+            for _ in range(50):
+                host.touch()
+            assert host._task is task
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+        finally:
+            await host.close()
+
+
+def test_download_refuses_directory_symlinks_and_http_downgrade(tmp_path):
+    model = Model("test", "rev", 4, sha256(b"GGUF").hexdigest())
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path, target_is_directory=True)
+    requests = []
+
+    def redirect(request):
+        requests.append(request.url)
+        return httpx.Response(302, headers={"Location": "http://example.invalid/file"})
+
+    with httpx.Client(transport=httpx.MockTransport(redirect)) as client:
+        with pytest.raises(ValueError, match="Symlink"):
+            download(model, link, client)
+        assert not requests
+        with pytest.raises(ValueError, match="Insecure"):
+            download(model, tmp_path, client)
+        assert len(requests) == 1
+    assert not list(tmp_path.glob("*.gguf*"))

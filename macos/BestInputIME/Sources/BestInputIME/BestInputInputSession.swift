@@ -125,6 +125,16 @@ struct BestInputInputSession {
         self.decode = decode
     }
 
+    // A shortcut may start Rewrite before the very first Rime reply.
+    // Only wait for the baseline, never for model generation.
+    mutating func resolvePending(_ pending: PendingDecode) -> Bool {
+        guard composition.rewriteState == nil || composition.rewriteState == .loading else { return false }
+        let ready = pending.candidates(waitingUpTo: 0.12)
+        guard !ready.isEmpty else { return false }
+        _ = updateCandidates(ready, for: composition.rawInput, ai: pending.ai)
+        return true
+    }
+
     mutating func updateCandidates(_ candidates: [EngineCandidate], for raw: String, ai: String? = nil) -> BestInputSessionAction {
         guard !raw.isEmpty, raw == composition.rawInput, !candidates.isEmpty else { return .passThrough }
         guard composition.rewriteState == nil || composition.rewriteState == .loading else { return .passThrough }

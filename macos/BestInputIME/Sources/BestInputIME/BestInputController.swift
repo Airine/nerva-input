@@ -102,13 +102,9 @@ final class BestInputController: IMKInputController {
         guard let client else { return false }
         let previous = inputSession.composition.rawInput
         let generation = inputSession.generation
-        if inputSession.composition.rewriteState == nil,
-           BestInputKeyGate.needsCurrentCandidates(string, keyCode: keyCode), let pending {
-            let ready = pending.candidates(waitingUpTo: 0.12)
-            if !ready.isEmpty {
-                self.pending = nil
-                _ = inputSession.updateCandidates(ready, for: previous, ai: pending.ai)
-            }
+        if BestInputKeyGate.needsCurrentCandidates(string, keyCode: keyCode),
+           let pending, inputSession.resolvePending(pending) {
+            self.pending = nil
         }
         let action = inputSession.handleText(string, keyCode: keyCode)
         let raw = inputSession.composition.rawInput

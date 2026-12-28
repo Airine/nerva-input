@@ -1,4 +1,5 @@
 """Pinned text-only Unsloth GGUFs. Download is only reachable from an explicit CLI action."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import os
@@ -58,7 +59,29 @@ def executable() -> Path | None:
     return next((p for p in paths if p.is_absolute() and p.is_file() and os.access(p, os.X_OK)), None)
 
 
+@contextmanager
+def _https_stream(client: httpx.Client, url: str, headers: dict[str, str]):
+    # Check each redirect before sending the next request, including range resumes.
+    request = client.build_request("GET", url, headers=headers)
+    for _ in range(client.max_redirects + 1):
+        if request.url.scheme != "https":
+            raise ValueError("Insecure model redirect")
+        response = client.send(request, stream=True, follow_redirects=False)
+        try:
+            if response.url.scheme != "https":
+                raise ValueError("Insecure model URL")
+            if response.next_request is None:
+                yield response
+                return
+            request = response.next_request
+        finally:
+            response.close()
+    raise ValueError("Too many model redirects")
+
+
 def download(model: Model, directory: Path, client: httpx.Client) -> Path:
+    if directory.is_symlink():
+        raise ValueError("Symlink in model directory")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     dest = directory / model.filename
     part = dest.with_suffix(".gguf.part")
@@ -77,7 +100,7 @@ def download(model: Model, directory: Path, client: httpx.Client) -> Path:
         headers = {"Accept-Encoding": "identity"}
         if offset:
             headers["Range"] = f"bytes={offset}-"
-        with client.stream("GET", model.url, headers=headers, follow_redirects=True) as response:
+        with _https_stream(client, model.url, headers) as response:
             response.raise_for_status()
             if response.status_code == 200:
                 offset = 0  # mirror ignored Range

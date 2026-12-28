@@ -18,7 +18,7 @@ def test_active_documentation_links_and_install_commands_resolve():
         "README.md", "docs/cli.md", "docs/release.md", "tools/rime_bridge/README.md",
         "docs/plans/README.md",
         *(["apps/desktop/README.md", "apps/licensing-worker/README.md"] if DESKTOP
-          else ["docs/macos-companion-runbook.md"]),
+          else ["docs/macos-companion-runbook.md", "docs/native-local-ai.md"]),
     ]
     for relative in documents:
         source = ROOT / relative

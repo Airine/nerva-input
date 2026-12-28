@@ -64,6 +64,15 @@ class LocalServer:
                     warmup = completion(client, path, EnhancementRequest(), warm=True)
                     response = await http.post(client.url, headers=client.headers, json=warmup, timeout=15)
                     response.raise_for_status()
+                    # One-token warmups need not be complete JSON completions.
+                    # Require an actual OpenAI chat choice, not just HTTP 200.
+                    body = response.json()
+                    choices = body.get("choices") if isinstance(body, dict) else None
+                    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                        raise ValueError("Invalid warmup choices")
+                    message = choices[0].get("message")
+                    if not isinstance(message, dict) or not isinstance(message.get("content"), str) or not message["content"]:
+                        raise ValueError("Invalid warmup content")
                 if process.poll() is not None:
                     raise RuntimeError("llama-server exited")
             yield client, process
@@ -128,6 +137,8 @@ class ModelHost:
                 while process.poll() is None and monotonic() - self._active < self.idle:
                     await asyncio.sleep(min(1, self.idle))
                 self.client = None
+                if process.poll() is not None:
+                    raise RuntimeError("llama-server exited during inference")
         except (OSError, ValueError, RuntimeError, httpx.HTTPError):
             self._retry_at = monotonic() + 30
         finally:

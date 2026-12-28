@@ -82,7 +82,7 @@ class EngineService:
                             result = await client.request(temporary, payload)
                     else:
                         result = await client.request(http, payload)
-                    accepted = checked_candidates(path, request, result)
+                    accepted = checked_candidates(path, request, result, cloud=not client.local)
                     status = "rejected"
                     if accepted:
                         candidates = [{"text": c.text, "source": c.source} for c in accepted]

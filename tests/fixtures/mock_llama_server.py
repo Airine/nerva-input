@@ -46,7 +46,7 @@ class Handler(BaseHTTPRequestHandler):
         warm = home / ("warm-%d" % slot)
         if data["max_tokens"] == 1:
             warm.write_text(prompt["content"])
-            self.respond({})
+            self.respond({} if (home / "broken-warmup").exists() else {"choices": [{"message": {"content": "{"}}]})
             return
         assert warm.read_text() == prompt["content"]
         if body.get("raw") == "slow":
@@ -55,9 +55,10 @@ class Handler(BaseHTTPRequestHandler):
                 (home / "disconnected").touch()
             return
         if slot == 1:
-            assert data["max_tokens"] <= 64
+            assert data["max_tokens"] <= 12
             index = len(body["candidates"])
-            result = {"ranked": [index], "generated": []}
+            assert fmt["json_schema"]["schema"]["properties"]["pick"]["maximum"] == index
+            result = {"pick": index}
         else:
             result = {"rewrites": [body["text"] + "。"]}
         text = json.dumps(result)
