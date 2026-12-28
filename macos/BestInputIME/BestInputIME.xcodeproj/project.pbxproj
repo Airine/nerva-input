@@ -10,12 +10,13 @@
 		BIM000000000000000000001 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000011 /* main.swift */; };
 		BIM000000000000000000002 /* BestInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000012 /* BestInputController.swift */; };
 		BIM000000000000000000003 /* EngineClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000013 /* EngineClient.swift */; };
-		BIM000000000000000000004 /* BestInput.tiff in Resources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000014 /* BestInput.tiff */; };
+		BIM000000000000000000004 /* BestInputTemplate.tiff in Resources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000014 /* BestInputTemplate.tiff */; };
 		BIM000000000000000000005 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000016 /* InfoPlist.strings */; };
 		BIM000000000000000000006 /* BestInputComposition.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000017 /* BestInputComposition.swift */; };
 		BIM000000000000000000007 /* FlowBarSnapshotPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */; };
 		BIM000000000000000000008 /* BestInputInputSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM000000000000000000019 /* BestInputInputSession.swift */; };
 		BIM000000000000000000009 /* FlowBarTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIM0000000000000000000AA /* FlowBarTransport.swift */; };
+		BIM00000000000000000000A /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = BIM00000000000000000001A /* AppIcon.icns */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -23,13 +24,14 @@
 		BIM000000000000000000011 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		BIM000000000000000000012 /* BestInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputController.swift; sourceTree = "<group>"; };
 		BIM000000000000000000013 /* EngineClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineClient.swift; sourceTree = "<group>"; };
-		BIM000000000000000000014 /* BestInput.tiff */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = BestInput.tiff; sourceTree = "<group>"; };
+		BIM000000000000000000014 /* BestInputTemplate.tiff */ = {isa = PBXFileReference; lastKnownFileType = image.tiff; path = BestInputTemplate.tiff; sourceTree = "<group>"; };
 		BIM000000000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		BIM000000000000000000016 /* InfoPlist.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		BIM000000000000000000017 /* BestInputComposition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputComposition.swift; sourceTree = "<group>"; };
 		BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlowBarSnapshotPublisher.swift; sourceTree = "<group>"; };
 		BIM000000000000000000019 /* BestInputInputSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BestInputInputSession.swift; sourceTree = "<group>"; };
 		BIM0000000000000000000AA /* FlowBarTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../BestInputTransport/Sources/BestInputTransport/FlowBarTransport.swift; sourceTree = SOURCE_ROOT; };
+		BIM00000000000000000001A /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = ../Branding/AppIcon.icns; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -63,7 +65,8 @@
 				BIM000000000000000000013 /* EngineClient.swift */,
 				BIM000000000000000000018 /* FlowBarSnapshotPublisher.swift */,
 				BIM0000000000000000000AA /* FlowBarTransport.swift */,
-				BIM000000000000000000014 /* BestInput.tiff */,
+				BIM000000000000000000014 /* BestInputTemplate.tiff */,
+				BIM00000000000000000001A /* AppIcon.icns */,
 			);
 			path = Sources/BestInputIME;
 			sourceTree = "<group>";
@@ -134,7 +137,8 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				BIM000000000000000000004 /* BestInput.tiff in Resources */,
+				BIM000000000000000000004 /* BestInputTemplate.tiff in Resources */,
+				BIM00000000000000000000A /* AppIcon.icns in Resources */,
 				BIM000000000000000000005 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -14,7 +14,7 @@ let package = Package(
             dependencies: ["BestInputTransport"],
             path: "Sources/BestInputIME",
             exclude: [
-                "BestInput.tiff",
+                "BestInputTemplate.tiff",
                 "BestInputIMEExtension.entitlements",
                 "ContainerInfo.plist",
                 "Info.plist",

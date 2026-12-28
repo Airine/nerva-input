@@ -13,6 +13,7 @@ from distribution import Distribution, ROOT, VERSION, inspect_payload, verify_ti
 from signing import Signing, run
 
 IME = ROOT / "macos/BestInputIME/Sources/BestInputIME"
+APP_ICON = ROOT / "macos/Branding/AppIcon.icns"
 ENTITLEMENTS = IME / "BestInputIMEExtension.entitlements"
 WORK = ROOT / "build" / f"native-{VERSION}"
 
@@ -32,12 +33,14 @@ def prepare_app(app: Path, product: str, identifier: str, title: str) -> Path:
     (contents / "MacOS").mkdir(parents=True)
     resources = contents / "Resources"
     resources.mkdir()
+    shutil.copyfile(APP_ICON, resources / APP_ICON.name)
     if product != "BestInputCompanion":
         (resources / "licenses").mkdir()
         shutil.copyfile(ROOT / "third_party/THIRD_PARTY_NOTICES.txt", resources / "licenses/THIRD_PARTY_NOTICES.txt")
     shutil.copy2(compile_product(product), contents / "MacOS" / product)
     metadata = {
         "CFBundleDevelopmentRegion": "en", "CFBundleExecutable": product,
+        "CFBundleIconFile": APP_ICON.name,
         "CFBundleIdentifier": identifier, "CFBundleName": title,
         "CFBundleDisplayName": title, "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundlePackageType": "APPL", "CFBundleShortVersionString": VERSION.split("-")[0],
@@ -47,7 +50,10 @@ def prepare_app(app: Path, product: str, identifier: str, title: str) -> Path:
     }
     if product == "BestInputIME":
         metadata.update(plistlib.loads((IME / "Info.plist").read_bytes()))
-        shutil.copyfile(IME / "BestInput.tiff", resources / "BestInput.tiff")
+        icon = metadata["tsInputMethodIconFileKey"]
+        if Path(icon).name != icon or not icon.endswith("Template.tiff"):
+            raise ValueError("Expected a template TIFF resource name for the IME")
+        shutil.copyfile(IME / icon, resources / icon)
         (resources / "en.lproj").mkdir()
         shutil.copyfile(IME / "en.lproj/InfoPlist.strings", resources / "en.lproj/InfoPlist.strings")
     elif product == "BestInputCompanion":
@@ -70,9 +76,13 @@ def prepare_app(app: Path, product: str, identifier: str, title: str) -> Path:
 def check_package(installer: Path) -> None:
     helpers = installer / "Contents/Helpers"
     companion = helpers / "BestInputCompanion.app"
+    run("swift", ROOT / "tools/packaging/check_icons.swift", helpers / "BestInputIME.app")
     check_runtime(companion / "Contents/Resources")
     for bundle in (installer, helpers / "BestInputIME.app", companion):
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        if (info.get("CFBundleIconFile") != APP_ICON.name or
+                (bundle / "Contents/Resources" / APP_ICON.name).read_bytes() != APP_ICON.read_bytes()):
+            raise ValueError(f"Wrong application icon in {bundle.name}")
         if (info.get("LSMinimumSystemVersion") != "26.0" or info.get("CFBundleVersion") != "2"
                 or info.get("CFBundleShortVersionString") != VERSION.split("-")[0]):
             raise ValueError(f"Unexpected deployment target or version in {bundle.name}")
