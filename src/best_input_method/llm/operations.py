@@ -87,7 +87,7 @@ def checked_candidates(path: str, request: EnhancementRequest, payload: dict, *,
                    for term in terms)
 
     if path == "/rewrite":
-        rewrites = DeepSeekRewriteProvider.valid_rewrites(request.text, payload)
+        rewrites = DeepSeekRewriteProvider.valid_rewrites(request.text, payload, protected_terms=tuple(terms))
         return [Candidate(text=t, source="rewrite") for t in rewrites if preserves_terms(t)]
 
     # A different Rime decoding can fix a typo in the very clause that a

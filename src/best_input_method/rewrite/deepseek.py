@@ -36,7 +36,7 @@ class DeepSeekRewriteProvider:
         return self.valid_rewrites(text, payload)
 
     @classmethod
-    def valid_rewrites(cls, source_text: str, payload: dict) -> list[str]:
+    def valid_rewrites(cls, source_text: str, payload: dict, *, protected_terms: tuple[str, ...] = ()) -> list[str]:
         source_has_chinese = cls._contains_chinese(source_text)
         rewrites: list[str] = []
         items = payload.get("rewrites") if isinstance(payload, dict) else None
@@ -49,6 +49,11 @@ class DeepSeekRewriteProvider:
         )]
         original = cls._compact(source_text)
         han = Counter(c for c in original if cls._contains_chinese(c))
+        # In short mixed phrases, exact technical names anchor the meaning even
+        # when the few connecting words change. Cap their contribution and still
+        # require actual Han overlap. The caller verifies each term's boundaries.
+        anchors = min(2, len({t for t in protected_terms if t in source_text and re.search("[a-zA-Z]", t)}))
+        minimum = max(1, 0.4 * (han.total() + anchors) - anchors) if anchors else 0.5 * han.total()
         for item in items:
             if not isinstance(item, str) or len(item) > 8192 or any(ord(ch) < 32 for ch in item):
                 continue
@@ -67,7 +72,7 @@ class DeepSeekRewriteProvider:
                     continue
                 # Multiset overlap prevents filler or repeated characters from
                 # satisfying a long Chinese input. Permit short polite variants.
-                if sum((han & Counter(compact)).values()) < 0.4 * sum(han.values()):
+                if (han & Counter(compact)).total() < minimum:
                     continue
             rewrites.append(rewrite)
             if len(rewrites) == 2:
