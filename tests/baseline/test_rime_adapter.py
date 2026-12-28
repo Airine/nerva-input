@@ -46,3 +46,22 @@ def test_baseline_factory_uses_mock_only_when_explicitly_requested(monkeypatch):
 
     assert runtime.name == "mock"
     assert isinstance(runtime.adapter, MockBaselineAdapter)
+
+
+def test_dead_stream_bridge_restarts_before_first_request_after_exit(monkeypatch, tmp_path):
+    bridge = tmp_path / "best-input-rime-bridge"
+    bridge.write_text("""#!/bin/sh
+read -r line
+echo '{"candidates":["我"]}'
+""")
+    bridge.chmod(0o700)
+    monkeypatch.setenv("BEST_INPUT_METHOD_RIME_STREAM", "1")
+    adapter = RimeBaselineAdapter(str(bridge))
+    try:
+        assert adapter.decode_pinyin("wo").candidates[0].text == "我"
+        previous = adapter._child
+        previous.wait(timeout=3)
+        assert adapter.decode_pinyin("wo").candidates[0].text == "我"
+        assert adapter._child is not previous and previous.stdout.closed
+    finally:
+        adapter.close()

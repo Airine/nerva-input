@@ -18,8 +18,6 @@ struct FlowBarState: Equatable {
     private(set) var selection: String?
     private(set) var selectedCandidateIndex: Int?
     private(set) var isCancelled = false
-    private var baselineCandidates: [FlowCandidate] = []
-    private var rewriteCandidates: [FlowCandidate] = []
 
     /// The panel has room for four rows. Tab must never select an invisible row.
     var visibleCandidates: ArraySlice<FlowCandidate> {
@@ -34,15 +32,12 @@ struct FlowBarState: Equatable {
         selection = nil
         selectedCandidateIndex = nil
         isCancelled = false
-        baselineCandidates = Self.demoBaselineCandidates(for: rawInput)
-        rewriteCandidates = Self.demoRewriteCandidates(for: rawInput)
-        candidates = baselineCandidates
+        candidates = rawInput.isEmpty ? [] : [FlowCandidate(index: 1, text: rawInput, detail: "Raw")]
         selectedCandidateIndex = candidates.first?.index
     }
 
     mutating func setEngineCandidates(_ engineCandidates: [EngineCandidate]) {
         guard !rawInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            baselineCandidates = []
             candidates = []
             selectedCandidateIndex = nil
             return
@@ -52,7 +47,7 @@ struct FlowBarState: Equatable {
             return
         }
 
-        baselineCandidates = engineCandidates.enumerated().map { offset, candidate in
+        candidates = engineCandidates.enumerated().map { offset, candidate in
             FlowCandidate(
                 index: offset + 1,
                 text: candidate.text,
@@ -60,24 +55,20 @@ struct FlowBarState: Equatable {
             )
         }
 
-        if activeGroup == .baseline {
-            candidates = baselineCandidates
-            selectedCandidateIndex = candidates.first?.index
-        }
+        activeGroup = .baseline
+        selectedCandidateIndex = candidates.first?.index
     }
 
     mutating func apply(_ snapshot: FlowBarSnapshotMessage) {
         rawInput = snapshot.rawInput
-        activeGroup = .baseline
+        activeGroup = snapshot.rewriteState == .ready ? .rewrite : .baseline
         selection = nil
         selectedCandidateIndex = Self.validSelectedCandidateIndex(
             snapshot.selectedCandidateIndex,
             candidates: snapshot.candidates
         )
         isCancelled = false
-        baselineCandidates = snapshot.candidates
-        rewriteCandidates = []
-        candidates = baselineCandidates
+        candidates = snapshot.candidates
     }
 
     mutating func submitDefault() {
@@ -85,10 +76,9 @@ struct FlowBarState: Equatable {
         isCancelled = false
     }
 
-    mutating func switchCandidateGroup() {
-        activeGroup = activeGroup == .baseline ? .rewrite : .baseline
-        candidates = activeGroup == .baseline ? baselineCandidates : rewriteCandidates
-        selectedCandidateIndex = candidates.isEmpty ? nil : 1
+    mutating func selectNextCandidate() {
+        guard !candidates.isEmpty else { return }
+        selectedCandidateIndex = (selectedCandidateIndex ?? 0) % candidates.count + 1
     }
 
     mutating func cancel() {
@@ -110,28 +100,6 @@ struct FlowBarState: Equatable {
         }
 
         return index
-    }
-
-    private static func demoBaselineCandidates(for rawInput: String) -> [FlowCandidate] {
-        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        return [
-            FlowCandidate(index: 1, text: trimmed, detail: "Raw capture"),
-            FlowCandidate(index: 2, text: "\(trimmed) code review", detail: "Mixed English phrase"),
-            FlowCandidate(index: 3, text: "我在写", detail: "Pinyin-style demo"),
-            FlowCandidate(index: 4, text: "我在写 code review", detail: "Bilingual rewrite")
-        ]
-    }
-
-    private static func demoRewriteCandidates(for rawInput: String) -> [FlowCandidate] {
-        let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        return [
-            FlowCandidate(index: 1, text: "我在写 code review", detail: "Bilingual rewrite"),
-            FlowCandidate(index: 2, text: "\(trimmed) code review", detail: "Expanded rewrite")
-        ]
     }
 
     private static func normalizedRawInput(_ value: String, placeholderHint: String?) -> String {

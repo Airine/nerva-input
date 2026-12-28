@@ -1,13 +1,21 @@
-"""Headless entry point. The signed engine uses only its sibling Rime runtime."""
+"""Headless engine with a pinned Rime runtime and optional Companion-owned inference."""
 
 import argparse
+import asyncio
 import json
 import os
 from pathlib import Path
+import signal
+import stat
 import sys
 import tempfile
 
-from best_input_method.baseline import create_baseline_runtime
+import httpx
+
+from best_input_method.baseline import create_baseline_runtime, RimeBaselineAdapter
+from best_input_method.config import load_app_environment
+from best_input_method.llm.operations import PROMPTS
+from best_input_method.llm.runtime import ModelHost
 from best_input_method.lexicon import EnglishLexicon
 from best_input_method.service.server import EngineService, MAX_REQUEST_BYTES, encode_json
 
@@ -28,15 +36,110 @@ def configure_runtime(user_data: Path) -> None:
 
 
 def serve_pipe(service: EngineService, source, sink) -> None:
-    # One request and one response per line. Only the companion inherits these pipes.
-    while line := source.readline(MAX_REQUEST_BYTES + 1):
-        if len(line) > MAX_REQUEST_BYTES or not line.endswith(b"\n"):
-            return
-        status, response = service.handle("POST", "/decode", line)
-        if status != 200:
-            response = {"status": "error", "candidates": []}
-        sink.write(encode_json(response) + b"\n")
+    asyncio.run(_serve_pipe(service, source, sink))
+
+
+async def _serve_pipe(service: EngineService, source, sink) -> None:
+    # Only this loop writes stdout. Legacy untagged decode keeps its original response;
+    # tagged requests can finish out of order. At most one active task per model slot.
+    active: dict[str, tuple[str, asyncio.Task]] = {}
+
+    def reply(ident: str | None, payload: dict) -> None:
+        if ident:
+            payload["id"] = ident
+        sink.write(encode_json(payload) + b"\n")
         sink.flush()
+
+    async with httpx.AsyncClient(trust_env=False) as http:
+        host = ModelHost(http)
+
+        async def enhance(path: str, ident: str, body: bytes) -> None:
+            try:
+                _, result = await service.enhance(path, body, service.client or host.client, http, host.status)
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                result = {"status": "unavailable", "candidates": []}
+            if active.get(path, (None,))[0] == ident:
+                active.pop(path)
+                reply(ident, result)
+
+        def cancel(path: str) -> None:
+            ident, task = active.pop(path)
+            task.cancel()
+            reply(ident, {"status": "cancelled", "candidates": []})
+
+        transport = None
+        try:
+            # Register the actual pipe with kqueue. This read can be cancelled on
+            # SIGTERM, unlike an executor thread blocked in stdin.readline().
+            if source is sys.stdin.buffer and stat.S_ISFIFO(os.fstat(source.fileno()).st_mode):
+                reader = asyncio.StreamReader(limit=MAX_REQUEST_BYTES)
+                transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+                    lambda: asyncio.StreamReaderProtocol(reader), source
+                )
+                async def read_line():
+                    try:
+                        return await reader.readline()
+                    except ValueError:  # Oversized frame
+                        return b""
+            else:
+                async def read_line():
+                    return await asyncio.to_thread(source.readline, MAX_REQUEST_BYTES + 1)
+
+            while line := await read_line():
+                if len(line) > MAX_REQUEST_BYTES or not line.endswith(b"\n"):
+                    break
+                ident = None
+                try:
+                    frame = json.loads(line)
+                    if not isinstance(frame, dict):
+                        raise ValueError
+                    if "path" in frame:
+                        if not isinstance(frame.get("id"), str) or not 0 < len(frame["id"]) <= 64:
+                            raise ValueError
+                        ident = frame["id"]
+                        path = frame["path"]
+                        body = frame["body"]
+                        if not isinstance(path, str) or not isinstance(body, dict):
+                            raise ValueError
+                        if path == "/cancel":
+                            for slot, (target, _) in list(active.items()):
+                                if target == body.get("target"):
+                                    cancel(slot)
+                            reply(ident, {"status": "ok", "candidates": []})
+                            continue
+                        if path in PROMPTS:
+                            if path in active:
+                                cancel(path)
+                            host.touch()
+                            task = asyncio.create_task(enhance(path, ident, encode_json(body)))
+                            active[path] = (ident, task)
+                            continue
+                        if path != "/decode":
+                            raise ValueError
+                        line = encode_json(body)
+                    host.touch()
+                    status, response = await asyncio.to_thread(service.handle, "POST", "/decode", line)
+                    if status != 200:
+                        raise ValueError
+                    if ident:
+                        response["ai"] = host.status if not host.client else (
+                            "local" if host.client.local else "deepseek"
+                        )
+                    reply(ident, response)
+                except (ValueError, KeyError, RecursionError):
+                    reply(ident, {"status": "error", "candidates": []})
+        finally:
+            if transport:
+                transport.close()
+            tasks = [pair[1] for pair in active.values()]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await host.close()
+            if isinstance(service.engine.baseline, RimeBaselineAdapter):
+                service.engine.baseline.close()
 
 
 def engine_service() -> EngineService:
@@ -62,8 +165,23 @@ def main() -> int:
             print(json.dumps({"baseline": service.baseline_name, "passed": passed}))
             return 0 if passed else 1
 
+    try:
+        load_app_environment()
+    except (OSError, ValueError):
+        os.environ["BEST_INPUT_METHOD_AI"] = "offline"
+    os.environ["BEST_INPUT_METHOD_RIME_STREAM"] = "1"
     configure_runtime(Path.home() / "Library/Application Support/Nerva Input Native/rime-1")
-    serve_pipe(engine_service(), sys.stdin.buffer, sys.stdout.buffer)
+    # Companion closes stdin on shutdown. A process-group SIGTERM must also
+    # unwind the model context, including when the bridge is still decoding.
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+        try:
+            await _serve_pipe(engine_service(), sys.stdin.buffer, sys.stdout.buffer)
+        except asyncio.CancelledError:
+            pass
+
+    asyncio.run(run())
     return 0
 
 

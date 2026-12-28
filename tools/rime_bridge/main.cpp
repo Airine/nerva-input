@@ -192,26 +192,50 @@ std::vector<std::string> collect_candidates(
   return candidates;
 }
 
+void decode(RimeApi* api, RimeSessionId session, const std::string& input) {
+  // This bridge accepts printable ASCII pinyin. Keep braces and other literal
+  // text intact rather than passing it through the schema's hotkey machinery.
+  if (input.find_first_of("{}") != std::string::npos ||
+      std::any_of(input.begin(), input.end(), [](unsigned char ch) { return ch < 32 || ch > 126; })) {
+    print_candidates({input});
+    return;
+  }
+  std::string prefix;
+  for (char ch : input) {
+    if (std::strchr(",.?!;:", ch)) {
+      // In some schemas '.' pages the menu. Text punctuation must instead
+      // commit the current selection and keep the original literal mark.
+      api->commit_composition(session);
+      append_commit(api, session, prefix);
+      prefix.push_back(ch);
+      continue;
+    }
+    if (!api->process_key(session, static_cast<unsigned char>(ch), 0)) {
+      // No client is available here to accept an unhandled keystroke. Preserve
+      // the entire literal input instead of returning a truncated candidate.
+      print_candidates({input});
+      return;
+    }
+    append_commit(api, session, prefix);
+  }
+
+  print_candidates(collect_candidates(api, session, max_candidates(), prefix));
+}
+
 int run_bridge(int argc, char** argv) {
   if (argc < 2) {
-    std::cerr << "usage: best-input-rime-bridge <pinyin|--stdin> [schema_id]\n";
+    std::cerr << "usage: best-input-rime-bridge <pinyin|--stdin|--stream> [schema_id]\n";
     return 64;
   }
 
   std::string input = argv[1];
+  const bool stream = input == "--stream";
   if (input == "--stdin") {
     if (!std::getline(std::cin, input) || input.size() > 8192 ||
         input.find('\0') != std::string::npos) {
       std::cerr << "invalid bridge input\n";
       return 64;
     }
-  }
-  // This bridge accepts printable ASCII pinyin. Keep braces and other literal
-  // text intact rather than passing it through the schema's hotkey machinery.
-  if (input.find_first_of("{}") != std::string::npos ||
-      std::any_of(input.begin(), input.end(), [](unsigned char ch) { return ch < 32 || ch > 126; })) {
-    print_candidates({input});
-    return 0;
   }
   std::string schema_id = argc >= 3 ? argv[2] : env_or_empty("BEST_INPUT_METHOD_RIME_SCHEMA");
   if (schema_id.empty()) {
@@ -263,28 +287,20 @@ int run_bridge(int argc, char** argv) {
     api->set_option(session, "ascii_mode", False);
   }
 
-  std::string prefix;
-  for (char ch : input) {
-    if (std::strchr(",.?!;:", ch)) {
-      // In some schemas '.' pages the menu. Text punctuation must instead
-      // commit the current selection and keep the original literal mark.
-      api->commit_composition(session);
-      append_commit(api, session, prefix);
-      prefix.push_back(ch);
-      continue;
+  if (stream) {
+    // Each request is a complete composition. Keep the dictionary mapped, never
+    // carry partially processed keys or a commit over to another generation.
+    while (std::getline(std::cin, input)) {
+      if (input.size() > 8192 || input.find('\0') != std::string::npos) break;
+      api->clear_composition(session);
+      std::string discard;
+      append_commit(api, session, discard);
+      decode(api, session, input);
+      if (!std::cout.flush()) break;
     }
-    if (!api->process_key(session, static_cast<unsigned char>(ch), 0)) {
-      // No client is available here to accept an unhandled keystroke. Preserve
-      // the entire literal input instead of returning a truncated candidate.
-      print_candidates({input});
-      api->destroy_session(session);
-      api->finalize();
-      return 0;
-    }
-    append_commit(api, session, prefix);
+  } else {
+    decode(api, session, input);
   }
-
-  print_candidates(collect_candidates(api, session, max_candidates(), prefix));
 
   api->destroy_session(session);
   api->finalize();

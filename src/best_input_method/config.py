@@ -13,6 +13,11 @@ ENV_FILE_NAME = "env"
 
 
 CONFIG_ENV_MAP = {
+    ("ai", "mode"): "BEST_INPUT_METHOD_AI",
+    ("ai", "model"): "BEST_INPUT_METHOD_LOCAL_MODEL",
+    ("ai", "gguf"): "BEST_INPUT_METHOD_GGUF",
+    ("ai", "server"): "BEST_INPUT_METHOD_LLAMA_SERVER",
+    ("ai", "idle_seconds"): "BEST_INPUT_METHOD_IDLE_SECONDS",
     ("deepseek", "api_key"): "DEEPSEEK_API_KEY",
     ("deepseek", "base_url"): "DEEPSEEK_BASE_URL",
     ("deepseek", "model"): "DEEPSEEK_MODEL",
@@ -29,7 +34,16 @@ CONFIG_ENV_MAP = {
 }
 
 
-DEFAULT_CONFIG = """# Best Input Method config
+DEFAULT_LOCAL_MODEL = "qwen3-4b-instruct-2507"
+
+DEFAULT_CONFIG = f"""# Best Input Method config
+
+[ai]
+mode = "local"  # local, offline, or deepseek (explicitly sends composition to the cloud)
+model = "{DEFAULT_LOCAL_MODEL}"
+idle_seconds = 900
+# server = "/absolute/path/to/llama-server"
+# gguf = "/absolute/path/to/a/trusted.gguf"
 
 [deepseek]
 # api_key can also live in ~/.bim/env.

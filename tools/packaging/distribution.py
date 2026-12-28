@@ -43,7 +43,7 @@ def inspect_payload(root: Path) -> int:
     count = 0
     for item in root.rglob("*"):
         name = item.name.lower()
-        if name in BAD_NAMES or name.startswith((".env", ".dev.vars.", ".wrangler")) or name.endswith(
+        if ".gguf" in name or name in BAD_NAMES or name.startswith((".env", ".dev.vars.", ".wrangler")) or name.endswith(
             (".p12", ".pfx", ".jwk", ".keychain-db", ".local", ".userdb", ".provisionprofile",
              ".p8", ".key", ".keychain", ".mobileconfig", ".env")
         ):

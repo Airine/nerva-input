@@ -1,3 +1,6 @@
+#if SWIFT_PACKAGE
+import BestInputTransport
+#endif
 import Foundation
 
 struct FlowBarCandidateSnapshot: Codable, Equatable {
@@ -11,6 +14,8 @@ struct FlowBarSnapshot: Codable, Equatable {
     let candidates: [FlowBarCandidateSnapshot]
     let selectedCandidateIndex: Int?
     let requiresInputFocus: Bool
+    var rewriteState: RewriteState?
+    var ai: String?
 
     func notificationPayload() throws -> String {
         let encoder = JSONEncoder()
@@ -21,6 +26,9 @@ struct FlowBarSnapshot: Codable, Equatable {
 }
 
 struct BestInputComposition: Equatable {
+    var rewriteState: RewriteState?
+    var ai: String?
+    var protectedTerms: [String] = []
     private(set) var rawInput = ""
     private(set) var candidates: [EngineCandidate] = []
     private(set) var selectedCandidateIndex: Int?
@@ -48,7 +56,8 @@ struct BestInputComposition: Equatable {
                 )
             },
             selectedCandidateIndex: selectedCandidateIndex,
-            requiresInputFocus: false
+            requiresInputFocus: false,
+            rewriteState: rewriteState, ai: ai
         )
     }
 

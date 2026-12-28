@@ -1,3 +1,4 @@
+import BestInputTransport
 import Darwin
 import Foundation
 import Testing
@@ -77,9 +78,94 @@ private func withEngine<T>(_ body: String, run: (URL) throws -> T) throws -> T {
         #expect(Darwin.kill(pid, 0) == 0)
         let start = ProcessInfo.processInfo.systemUptime
         engine = nil
-        #expect(ProcessInfo.processInfo.systemUptime - start < 1)
+        #expect(ProcessInfo.processInfo.systemUptime - start < 2)
         let result = Darwin.kill(pid, 0)
         let error = errno
         #expect(result == -1 && error == ESRCH)
+    }
+}
+
+@Test(arguments: [false, true])
+func shutdownReapsModelEvenAfterGroupLeaderExits(_ stubborn: Bool) throws {
+    // The leader exits on TERM. Its child either cleans up slowly or ignores TERM.
+    try withEngine("""
+    cd "$HOME" || exit 2
+    trap 'exit 0' TERM
+    (
+        \(stubborn ? "trap '' TERM" : "trap 'sleep 0.35; touch cleaned; exit 0' TERM")
+        touch ready
+        while :; do sleep 0.05; done
+    ) >/dev/null &
+    model=$!
+    read -r request
+    while [ ! -e ready ]; do sleep 0.01; done
+    echo "$$ $model"
+    wait "$model"
+    """) { executable in
+        let home = executable.deletingLastPathComponent()
+        var engine: EngineProcess? = try EngineProcess(executable: executable, home: home)
+        let reply = try #require(try engine?.exchange(Data("pid".utf8)))
+        let ids = String(decoding: reply, as: UTF8.self).split(separator: " ").compactMap { Int32($0) }
+        try #require(ids.count == 2)
+        #expect(getpgid(ids[0]) == ids[0])
+        #expect(getpgid(ids[1]) == ids[0])
+        #expect(getpgrp() != ids[0])
+        let start = DispatchTime.now()
+        engine = nil
+        if stubborn { #expect(DispatchTime.now() >= start + .milliseconds(800)) }
+        #expect(FileManager.default.fileExists(atPath: home.appending(path: "cleaned").path) == !stubborn)
+        for pid in ids {
+            let result = Darwin.kill(pid, 0)
+            let error = errno
+            #expect(result == -1 && error == ESRCH)
+        }
+    }
+}
+
+@Test func overlappingColdFramesAndSlowWarmRewriteShareOneEngine() throws {
+    #expect(EnginePipe.startupTimeout == 50)
+    #expect(EnginePipe.requestTimeout >= 10)
+    try withEngine("""
+    read -r first
+    read -r second
+    sleep 4.2
+    echo "$first"
+    echo "$second"
+    read -r hot
+    sleep 4.2
+    echo "$hot"
+    """) { executable in
+        let pipe = EnginePipe(executable: executable)
+        defer { pipe.shutdown() }
+        func request(_ route: EngineFrame.Route) throws -> DispatchSemaphore {
+            let frame = EngineFrame(route)
+            let done = DispatchSemaphore(value: 0)
+            pipe.submit(try JSONEncoder().encode(frame)) { data in
+                defer { done.signal() }
+                let answer = data.flatMap { try? JSONDecoder().decode(EngineFrame.self, from: $0) }
+                #expect(answer?.id == frame.id)
+            }
+            return done
+        }
+        let first = try request(.decode)
+        let overlapping = try request(.rewrite)
+        #expect(first.wait(timeout: .now() + 15) == .success)
+        #expect(overlapping.wait(timeout: .now() + 2) == .success)
+        let hot = try request(.rewrite)
+        #expect(hot.wait(timeout: .now() + 15) == .success)
+    }
+}
+
+@Test func lateSubmissionCannotRestartAfterShutdown() throws {
+    try withEngine("exec /bin/cat\n") { executable in
+        let pipe = EnginePipe(executable: executable)
+        pipe.shutdown()
+        let done = DispatchSemaphore(value: 0)
+        pipe.submit(try JSONEncoder().encode(EngineFrame(.decode))) { data in
+            #expect(data == nil)
+            done.signal()
+        }
+        #expect(done.wait(timeout: .now() + 2) == .success)
+        pipe.shutdown()
     }
 }

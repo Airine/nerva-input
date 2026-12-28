@@ -162,3 +162,34 @@ public final class FlowBarReceiver: NSObject, NSXPCListenerDelegate {
         return true
     }
 }
+
+/// The signed, length-limited XPC method carries both legacy {"raw":...} and these frames.
+/// No endpoint, path on disk, API key or process argument is accepted from the IME.
+public struct EngineFrame: Codable, Sendable {
+    public enum Route: String, Codable, Sendable {
+        case decode = "/decode", rerank = "/rerank", rewrite = "/rewrite", cancel = "/cancel"
+    }
+
+    public struct Body: Codable, Sendable {
+        public var raw: String?
+        public var text: String?
+        public var candidates: [String]?
+        public var protected_english_spans: [String]?
+        public var target: UUID?
+        public init() {}
+    }
+
+    public let id: UUID
+    public let path: Route
+    public var body: Body
+
+    public init(_ path: Route, id: UUID = UUID(), body: Body = Body()) {
+        self.id = id
+        self.path = path
+        self.body = body
+    }
+}
+
+public enum RewriteState: String, Codable, Sendable {
+    case loading, ready, unavailable, timeout, rejected, warming
+}

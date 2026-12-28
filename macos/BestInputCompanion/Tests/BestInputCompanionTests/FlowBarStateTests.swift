@@ -1,18 +1,13 @@
 import Testing
 @testable import BestInputCompanion
 
-@Test func rawInputCreatesDemoCandidates() {
+@Test func rawInputDoesNotInventSuggestions() {
     var state = FlowBarState()
 
     state.setRawInput("wozaixie")
 
     #expect(state.rawInput == "wozaixie")
-    #expect(state.candidates.map(\.text) == [
-        "wozaixie",
-        "wozaixie code review",
-        "我在写",
-        "我在写 code review"
-    ])
+    #expect(state.candidates.map(\.text) == ["wozaixie"])
     #expect(state.selection == nil)
     #expect(state.selectedCandidateIndex == 1)
     #expect(!state.isCancelled)
@@ -68,14 +63,23 @@ import Testing
     #expect(state.selection == "我在写")
 }
 
-@Test func tabThenEnterSelectsRewriteCandidate() {
+@Test func rewriteGroupReflectsOnlyTheIMESnapshot() {
     var state = FlowBarState()
-    state.setRawInput("wozaixie")
-
-    state.switchCandidateGroup()
-    state.submitDefault()
-
-    #expect(state.selection == "我在写 code review")
+    var snapshot = FlowBarSnapshotMessage(rawInput: "wo", candidates: [
+        FlowCandidate(index: 1, text: "我", detail: "local")
+    ], selectedCandidateIndex: 1, requiresInputFocus: false)
+    snapshot.rewriteState = .loading
+    state.apply(snapshot)
+    #expect(state.activeGroup == .baseline)
+    #expect(snapshot.groupTitle.contains("正在"))
+    snapshot.rewriteState = .ready
+    state.apply(snapshot)
+    #expect(state.activeGroup == .rewrite)
+    #expect(state.candidates == snapshot.candidates)
+    state.setRawInput("abc")
+    state.selectNextCandidate()
+    #expect(state.activeGroup == .baseline)
+    #expect(state.candidates.map(\.text) == ["abc"])
 }
 
 @Test func enterSelectsRawInputWhenNoCandidateExists() {

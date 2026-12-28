@@ -1,3 +1,6 @@
+#if SWIFT_PACKAGE
+import BestInputTransport
+#endif
 import AppKit
 import InputMethodKit
 
@@ -31,6 +34,13 @@ final class BestInputController: IMKInputController {
     /// inside `BestInputInputSession`) means shortcuts and navigation keys never start
     /// or corrupt a composition, so the host app keeps full control of the keyboard.
     private func route(characters: String?, keyCode: Int, modifiers: NSEvent.ModifierFlags, client: IMKTextInput?) -> Bool {
+        if BestInputKeyGate.rewrites(keyCode: keyCode, modifiers: modifiers, composing: !inputSession.composition.isEmpty),
+           let client {
+            engineClient.cancelEnhancement()
+            let action = inputSession.beginRewrite()
+            if pending == nil { enhance(client: client, rewrite: true) }
+            return apply(action, client: client)
+        }
         let hasShortcutModifier = !modifiers.intersection([.command, .control]).isEmpty
         guard BestInputKeyGate.feedsComposition(
             characters: characters,
@@ -82,23 +92,23 @@ final class BestInputController: IMKInputController {
     override func deactivateServer(_ sender: Any!) {
         pending?.cancel()
         pending = nil
+        engineClient.cancelEnhancement()
+        inputSession.reset()
         flowBarPublisher.clear()
         super.deactivateServer(sender)
-        _ = inputSession.handleText(nil, keyCode: BestInputKeyCode.escape)
     }
 
     private func handleInput(_ string: String?, keyCode: Int, client: IMKTextInput?) -> Bool {
         guard let client else { return false }
         let previous = inputSession.composition.rawInput
-        if BestInputKeyGate.needsCurrentCandidates(string, keyCode: keyCode), let pending {
-            let ready = pending.candidates(waitingUpTo: 0.12)
-            if !ready.isEmpty {
-                self.pending = nil
-                _ = inputSession.updateCandidates(ready, for: previous)
-            }
+        let generation = inputSession.generation
+        if BestInputKeyGate.needsCurrentCandidates(string, keyCode: keyCode),
+           let pending, inputSession.resolvePending(pending) {
+            self.pending = nil
         }
         let action = inputSession.handleText(string, keyCode: keyCode)
         let raw = inputSession.composition.rawInput
+        if inputSession.generation != generation { engineClient.cancelEnhancement() }
         if raw != previous {
             pending?.cancel()
             pending = nil
@@ -106,12 +116,30 @@ final class BestInputController: IMKInputController {
                 pending = engineClient.start(raw: raw) { [weak self, weak target = client as AnyObject] response in
                     guard let self, self.pending === response, let target = target as? IMKTextInput else { return }
                     self.pending = nil
-                    let update = self.inputSession.updateCandidates(response.candidates(), for: raw)
+                    let update = self.inputSession.updateCandidates(response.candidates(), for: raw, ai: response.ai)
                     _ = self.apply(update, client: target)
+                    guard self.inputSession.composition.rawInput == raw else { return }
+                    if self.inputSession.composition.rewriteState == .loading {
+                        self.enhance(client: target, rewrite: true)
+                    } else if response.ai == "local" || response.ai == "deepseek", !response.candidates().isEmpty {
+                        self.enhance(client: target, rewrite: false)
+                    }
                 }
             }
         }
         return apply(action, client: client)
+    }
+
+    private func enhance(client: IMKTextInput, rewrite: Bool) {
+        let generation = inputSession.generation
+        let raw = inputSession.composition.rawInput
+        engineClient.enhance(rewrite ? .rewrite : .rerank, composition: inputSession.composition) {
+            [weak self, weak target = client as AnyObject] candidates, status in
+            guard let self, let target = target as? IMKTextInput else { return }
+            let action = self.inputSession.enhanced(candidates, status: status, for: raw,
+                                                    generation: generation, rewrite: rewrite)
+            _ = self.apply(action, client: target)
+        }
     }
 
     private func apply(_ action: BestInputSessionAction, client: IMKTextInput?) -> Bool {
@@ -142,5 +170,12 @@ final class BestInputController: IMKInputController {
             )
             return true
         }
+    }
+}
+
+extension BestInputKeyGate {
+    static func rewrites(keyCode: Int, modifiers: NSEvent.ModifierFlags, composing: Bool) -> Bool {
+        composing && keyCode == BestInputKeyCode.return
+            && modifiers.intersection([.control, .shift, .command, .option, .function]) == [.control, .shift]
     }
 }

@@ -18,7 +18,7 @@ def test_active_documentation_links_and_install_commands_resolve():
         "README.md", "docs/cli.md", "docs/release.md", "tools/rime_bridge/README.md",
         "docs/plans/README.md",
         *(["apps/desktop/README.md", "apps/licensing-worker/README.md"] if DESKTOP
-          else ["docs/macos-companion-runbook.md"]),
+          else ["docs/macos-companion-runbook.md", "docs/native-local-ai.md"]),
     ]
     for relative in documents:
         source = ROOT / relative
@@ -57,7 +57,7 @@ def test_release_version_and_license_match_active_branch():
 @pytest.mark.skipif(not (ROOT / ".git").exists() or not shutil.which("git"), reason="Requires Git checkout")
 def test_ignored_release_inputs_and_outputs():
     private = {
-        ".release/test/release.dmg", ".release/test/SHA256SUMS.txt", "build/test/verification.json",
+        "weights.gguf", "weights.GGUF", "weights.gguf.part", ".release/test/release.dmg", ".release/test/SHA256SUMS.txt", "build/test/verification.json",
         "dist/example.whl", ".bim/env", ".env.local", "config/licensing.env",
         "apps/licensing-worker/.wrangler/state/cache", "apps/licensing-worker/wrangler.toml.local",
         "apps/licensing-worker/.dev.vars", "AuthKey_example.p8", "identity.p12", "verification.jwk",

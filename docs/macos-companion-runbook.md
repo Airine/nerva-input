@@ -9,6 +9,8 @@
 3. Swift 面板展示候选，焦点留在原输入框。修改或取消输入后旧回复失效。输入法无需监听全局键盘、读写剪贴板或启动 HTTP 服务。
 4. 内容已准备好时，Return 或有效候选序号完成上屏。若引擎尚未返回，确认动作只会短暂等待，必要时保留原文。首次验证请等首选出现。
 
+[本地 AI](native-local-ai.md) 配置后，伴随程序通过引擎管理独立的回环模型服务。按 ⌃⇧Return 请求改写，Esc 或 Tab 回到原候选。模型缺失时不影响 Rime。
+
 ## 当前账户的文件
 
 | 路径 | 用途 | 卸载后 |
@@ -17,7 +19,8 @@
 | `~/Applications/BestInputCompanion.app` | 伴随程序、内置引擎和方案 | 移除 |
 | `~/Library/LaunchAgents/com.bestinput.companion.flowbar.plist` | 登录时预热服务，按需接收 XPC 请求 | 移除 |
 | `~/Library/Application Support/Nerva Input Native/rime-1` | 个人 Rime 运行数据 | 保留 |
-| `~/.bim` | 可选开发工具和其他客户端的配置 | 保留 |
+| `~/Library/Application Support/Nerva Input Native/models/` | 可选的本地模型 | 保留 |
+| `~/.bim` | 原生 AI、命令行及其他客户端的配置 | 保留 |
 
 更新时会识别旧版 `com.bestinput.engine` 的启动配置。对无法识别的配置、符号链接或其他应用占用的路径，安装器会停止并提示冲突。不要直接删除未知文件。如提示恢复未完成，保留 `.nerva-backup-*` 及原目录，提供不含个人信息的错误类别给维护者。
 
