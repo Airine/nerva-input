@@ -93,7 +93,7 @@ def test_native_packaging_builds_release_products_and_embeds_the_verified_runtim
     assert '"--show-bin-path"' in build and '"release"' in build
     assert 'signer.sign(ime, entitlements=ENTITLEMENTS)' in build
     assert "build_runtime(resources, signer)" in build
-    assert "BestInput.tiff" in build and "InfoPlist.strings" in build
+    assert "InfoPlist.strings" in build
     assert "Contents/Helpers" in build
     assert build.index("signer.sign(companion)") < build.index("signer.sign(setup)")
     assert build.index("signer.sign(setup)") < build.index("release.finish(")
@@ -104,6 +104,16 @@ def test_xcode_includes_swiftpm_composition_and_transport_sources():
     for name in ("BestInputComposition.swift", "BestInputInputSession.swift", "FlowBarSnapshotPublisher.swift",
                  "FlowBarTransport.swift", "Sources/BestInputIME/BestInputIMEExtension.entitlements"):
         assert name in text
+
+
+def test_xcode_bundles_the_same_ime_icons_as_the_installer():
+    project = ROOT / "macos/BestInputIME"
+    text = (project / "BestInputIME.xcodeproj/project.pbxproj").read_text()
+    info = plistlib.loads((IME / "Info.plist").read_bytes())
+    menu, app = info["tsInputMethodIconFileKey"], info["CFBundleIconFile"]
+    assert f"{menu} in Resources" in text and f"path = {menu};" in text
+    assert f"{app} in Resources" in text and f"path = ../Branding/{app};" in text
+    assert f'"{menu}"' in (project / "Package.swift").read_text()
 
 
 def test_ime_mach_names_and_peer_identity_are_bound_without_network_access():

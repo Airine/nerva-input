@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+import plistlib
+import subprocess
 import sys
 from unittest.mock import Mock
 
@@ -279,9 +281,24 @@ def test_runtime_always_compiles_and_checks_the_frozen_engine(monkeypatch, tmp_p
         runtime.check_runtime(output)
 
 
-def test_ime_plists_and_packaged_helpers_have_one_deployment_target(tmp_path, monkeypatch):
+@pytest.fixture
+def native_resources(tmp_path, monkeypatch):
     import build_native
-    import plistlib
+
+    product = tmp_path / "stub"
+    product.write_bytes(b"stub")
+    monkeypatch.setattr(build_native, "compile_product", lambda _: product)
+    monkeypatch.setattr(build_native, "run", lambda *_: "")
+    return {
+        name: build_native.prepare_app(tmp_path / f"{name}.app", name, f"com.bestinput.{identifier}", name)
+        for name, identifier in (
+            ("BestInputIME", "inputmethod.bestinput"), ("BestInputCompanion", "companion"), ("BestInputSetup", "setup")
+        )
+    }
+
+
+def test_ime_plists_and_packaged_helpers_have_one_deployment_target(native_resources):
+    import build_native
 
     for name in ("Info.plist", "ContainerInfo.plist"):
         info = plistlib.loads((build_native.IME / name).read_bytes())
@@ -289,12 +306,33 @@ def test_ime_plists_and_packaged_helpers_have_one_deployment_target(tmp_path, mo
         assert info["CFBundleShortVersionString"] == distribution.VERSION.split("-")[0]
         assert info["CFBundleVersion"] == "2"
 
-    product = tmp_path / "BestInputIME"
-    product.write_bytes(b"stub")
-    monkeypatch.setattr(build_native, "compile_product", lambda _: product)
-    monkeypatch.setattr(build_native, "run", lambda *_: "")
-    resources = build_native.prepare_app(
-        tmp_path / "test.app", "BestInputIME", "com.bestinput.inputmethod.bestinput", "Best Input"
-    )
+    resources = native_resources["BestInputIME"]
     assert plistlib.loads((resources.parent / "Info.plist").read_bytes())["LSMinimumSystemVersion"] == "26.0"
     assert (resources / "licenses/THIRD_PARTY_NOTICES.txt").is_file()
+
+
+def test_native_apps_share_an_icns_and_only_ime_uses_a_menu_template(native_resources):
+    import build_native
+
+    for name, resources in native_resources.items():
+        info = plistlib.loads((resources.parent / "Info.plist").read_bytes())
+        assert info["CFBundleIconFile"] == "AppIcon.icns"
+        assert (resources / "AppIcon.icns").read_bytes() == build_native.APP_ICON.read_bytes()
+        if name != "BestInputIME":
+            assert "tsInputMethodIconFileKey" not in info
+            continue
+        icon = info["tsInputMethodIconFileKey"]
+        assert icon.endswith("Template.tiff") and info["TISIconIsTemplate"] is True
+        assert info["TICapsLockLanguageSwitchCapable"] is True
+        assert (resources / icon).read_bytes() == (build_native.IME / icon).read_bytes()
+        modes = info["ComponentInputModeDict"]["tsInputModeListKey"]
+        assert modes
+        for mode in modes.values():
+            assert mode["tsInputModeMenuIconFileKey"] == mode["tsInputModePaletteIconFileKey"] == icon
+            assert "tsInputModeAlternateMenuIconFileKey" not in mode
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Requires AppKit")
+def test_appkit_reads_packaged_icon_sizes_and_template_pixels(native_resources):
+    app = native_resources["BestInputIME"].parents[1]
+    subprocess.run(["swift", ROOT / "tools/packaging/check_icons.swift", app], check=True)
