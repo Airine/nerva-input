@@ -15,9 +15,9 @@
 
 ## 一键下载与实测
 
-在仓库根目录按 [README](../README.md) 准备 Python 3.12 的 `.venv`。需要支持 Qwen3.5、JSON Schema 和聊天模板参数的 [llama-server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)，可用 `brew install llama.cpp` 单独安装。检查配置可用 `bim local-model status`，它不联网。若只准备了打包环境，可在根目录用 `PYTHONPATH=src .venv/bin/python -m best_input_method local-model status`。
+在仓库根目录按 [README](../README.md) 准备 Python 3.12 的 `.venv`。需要支持所选 Qwen 模型、JSON Schema 和聊天模板参数的 [llama-server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)，可用 `brew install llama.cpp` 单独安装。检查配置可用 `bim local-model status`，它不联网。若只准备了打包环境，可在根目录用 `PYTHONPATH=src .venv/bin/python -m best_input_method local-model status`。
 
-**以下命令会下载约 2.74 GB**，校验通过后启动一个隔离的本地服务，预热两个槽，运行 [60 条用例](../fixtures/local_ai.jsonl)，最后回收服务。权重留在用户目录。
+**以下命令默认下载 Qwen3-4B-Instruct-2507（约 2.50 GB）**，校验通过后启动一个隔离的本地服务，预热两个槽，运行 [60 条用例](../fixtures/local_ai.jsonl)，最后回收服务。权重留在用户目录。
 
 ```bash
 scripts/benchmark-local-qwen.sh
@@ -27,8 +27,8 @@ scripts/benchmark-local-qwen.sh
 
 | 模型 ID | Q4_K_M 文件 | 十进制大小 |
 | --- | --- | --- |
-| `qwen3.5-4b`（默认） | [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/main/Qwen3.5-4B-Q4_K_M.gguf) | 2.74 GB |
-| `qwen3-4b-instruct-2507` | [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/blob/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf) | 2.50 GB |
+| `qwen3-4b-instruct-2507`（默认） | [Qwen3-4B-Instruct-2507](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/blob/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf) | 2.50 GB |
+| `qwen3.5-4b` | [Qwen3.5-4B](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/blob/main/Qwen3.5-4B-Q4_K_M.gguf) | 2.74 GB |
 | `qwen3.5-2b` | [Qwen3.5-2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/blob/main/Qwen3.5-2B-Q4_K_M.gguf) | 1.28 GB |
 | `qwen3.5-9b` | [Qwen3.5-9B](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/blob/main/Qwen3.5-9B-Q4_K_M.gguf) | 5.68 GB |
 
@@ -37,9 +37,9 @@ scripts/benchmark-local-qwen.sh
 逐项调试可分别运行下列命令。最后一个端口号请替换为前台启动时打印的值。
 
 ```bash
-bim local-model download --model qwen3.5-4b
-bim local-model benchmark --model qwen3.5-4b
-bim local-model start --model qwen3.5-4b
+bim local-model download --model qwen3-4b-instruct-2507
+bim local-model benchmark --model qwen3-4b-instruct-2507
+bim local-model start --model qwen3-4b-instruct-2507
 # 在另一个终端检查服务，前台 Ctrl+C 结束
 bim local-model health --port 12345
 ```
@@ -48,12 +48,12 @@ Benchmark 每类 10 条，覆盖技术混排、条件、英文占比高、口语
 
 ## 原生配置与隐私
 
-在 `~/.bim/config.toml` 中新增或编辑以下区段。下载或更改配置后重启伴随程序或重新登录。CLI 的前台测试服务独立运行，日常使用由伴随程序自己启动。
+默认使用 `qwen3-4b-instruct-2507`。已有的显式模型选择保持不变。要切换模型，在 `~/.bim/config.toml` 中新增或编辑以下区段。下载或更改配置后重启伴随程序或重新登录。CLI 的前台测试服务独立运行，日常使用由伴随程序自己启动。
 
 ```toml
 [ai]
 mode = "local"
-model = "qwen3.5-4b"
+model = "qwen3-4b-instruct-2507"
 idle_seconds = 900
 # server = "/absolute/path/to/llama-server"
 # gguf = "/absolute/path/to/trusted-custom.gguf"
@@ -61,7 +61,7 @@ idle_seconds = 900
 
 - `local` 仅用本地模型。运行时优先查找伴随程序的 `Contents/Resources/bin/llama-server`，然后是配置的路径、Homebrew 路径与 PATH。当前构建没有附带 llama-server。自定义 `gguf` 覆盖清单路径，须自行核实来源和摘要。选择清单模型时删除该覆盖项。
 - `offline` 只用 Rime 和英文词典，禁用模型进程与云调用。
-- **`deepseek` 会把未上屏的输入、候选、保护术语和改写文本发送到配置的云服务**，包含停顿后自动触发的重排。仅在接受该行为时选用。按 [CLI 隐私说明](cli.md) 在权限 0600 的 `~/.bim/env` 配置 `DEEPSEEK_API_KEY`。没有 Key 时只保留基线。
+- **`deepseek` 会把未上屏的输入、候选、保护术语和改写文本发送到配置的云服务**，包含停顿后自动触发的重排。云重排返回排序和纠错文本，最多 64 tokens。仅在接受该行为时选用。按 [CLI 隐私说明](cli.md) 在权限 0600 的 `~/.bim/env` 配置 `DEEPSEEK_API_KEY`。没有 Key 时只保留基线。
 - 对应环境变量为 `BEST_INPUT_METHOD_AI`、`BEST_INPUT_METHOD_LOCAL_MODEL`、`BEST_INPUT_METHOD_IDLE_SECONDS`、`BEST_INPUT_METHOD_LLAMA_SERVER` 和 `BEST_INPUT_METHOD_GGUF`。桌面登录项通常不会继承终端里的 export，优先用配置文件。
 
 ## 运行与验证边界

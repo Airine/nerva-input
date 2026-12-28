@@ -8,19 +8,35 @@ import select
 import subprocess
 import sys
 import time
+import tomllib
 
 import httpx
 import pytest
 
 from best_input_method.__main__ import main
+from best_input_method.config import DEFAULT_CONFIG
 from best_input_method.llm.deepseek import OpenAICompatClient
-from best_input_method.llm.models import Model, download
+from best_input_method.llm.models import DEFAULT_MODEL, MODELS, Model, download
 from best_input_method.llm.operations import checked_candidates, completion, valid_shape
 from best_input_method.llm.runtime import ModelHost
 from best_input_method.service.models import EnhancementRequest
 from best_input_method.service.server import EngineService
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+def test_default_local_model_matches_new_config_and_cli(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("BIM_HOME", str(tmp_path / ".bim"))
+    monkeypatch.delenv("BEST_INPUT_METHOD_LOCAL_MODEL", raising=False)
+    assert DEFAULT_MODEL == "qwen3-4b-instruct-2507"
+    assert tomllib.loads(DEFAULT_CONFIG)["ai"]["model"] == DEFAULT_MODEL
+    assert {DEFAULT_MODEL, "qwen3.5-4b", "qwen3.5-2b", "qwen3.5-9b"} <= MODELS.keys()
+    assert main(["local-model", "status"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == DEFAULT_MODEL
+    monkeypatch.setenv("BEST_INPUT_METHOD_LOCAL_MODEL", "qwen3.5-4b")
+    assert main(["local-model", "status"]) == 0
+    assert json.loads(capsys.readouterr().out)["model"] == "qwen3.5-4b"
 
 
 def test_verified_resume_and_idempotent_download(tmp_path):
@@ -219,6 +235,7 @@ async def test_byok_route_has_no_local_llama_options(monkeypatch):
 
     async def respond(request):
         data = json.loads(request.content)
+        assert data["max_tokens"] == 192
         assert data["response_format"] == {"type": "json_object"}
         assert data["thinking"]["type"] == "disabled"
         assert "id_slot" not in data and "cache_prompt" not in data
@@ -231,6 +248,29 @@ async def test_byok_route_has_no_local_llama_options(monkeypatch):
             "/rewrite", json.dumps({"text": "我在写 API"}).encode(), host.client, http
         )
         assert code == 200 and result["candidates"][0]["text"] == "我在写 API。"
+
+
+async def test_deepseek_rerank_budget_covers_ranked_and_generated_json(monkeypatch):
+    monkeypatch.setenv("BEST_INPUT_METHOD_AI", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "synthetic-only")
+
+    def respond(request):
+        data = json.loads(request.content)
+        assert data["max_tokens"] == 64
+        assert data["response_format"] == {"type": "json_object"}
+        assert "generated" in data["messages"][0]["content"]
+        content = json.dumps({"ranked": [2, 1, 3], "generated": ["我在写代码。"]}, ensure_ascii=False)
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        body = {"raw": "wozaixiedaima", "candidates": ["我再写代码", "我在写代码", "我在写代码吗"]}
+        code, result = await EngineService.for_test().enhance(
+            "/rerank", json.dumps(body).encode(), ModelHost(http).client, http
+        )
+        assert code == 200 and result["status"] == "ok"
+        assert [item["text"] for item in result["candidates"]] == [
+            "我在写代码", "我再写代码", "我在写代码吗", "我在写代码。",
+        ]
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 9])

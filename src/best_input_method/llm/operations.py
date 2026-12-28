@@ -38,9 +38,11 @@ def completion(client: OpenAICompatClient, path: str, request: EnhancementReques
     rewrite = path == "/rewrite"
     prompt = PROMPTS[path]
     if rewrite:
+        max_tokens = 192
         data = {"text": request.text}
         properties = {"rewrites": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 2}}
     elif client.local:
+        max_tokens = 12
         # The empty warmup has no real selection. Use a single legal placeholder.
         candidates = request.candidates or ([""] if warm else [])
         if not candidates:
@@ -48,13 +50,14 @@ def completion(client: OpenAICompatClient, path: str, request: EnhancementReques
         data = {"raw": request.raw, "candidates": dict(enumerate(candidates, 1))}
         properties = {"pick": {"type": "integer", "minimum": 1, "maximum": len(candidates)}}
     else:
+        max_tokens = 64
         prompt = _CLOUD_RERANK
         data = {"raw": request.raw, "candidates": request.candidates}
         properties = {}
     data["protected_english_spans"] = protected(request)
     return client.body(
         prompt, json.dumps(data, ensure_ascii=False, separators=(",", ":")),
-        slot=0 if rewrite else 1, max_tokens=1 if warm else (192 if rewrite else 12), stream=stream,
+        slot=0 if rewrite else 1, max_tokens=1 if warm else max_tokens, stream=stream,
         schema={"type": "object", "properties": properties, "required": list(properties),
                 "additionalProperties": False},
     )

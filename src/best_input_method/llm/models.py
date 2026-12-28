@@ -9,6 +9,8 @@ import sys
 
 import httpx
 
+from best_input_method.config import DEFAULT_LOCAL_MODEL
+
 
 @dataclass(frozen=True)
 class Model:
@@ -32,7 +34,7 @@ class Model:
             return hashlib.file_digest(stream, "sha256").hexdigest() == self.sha256
 
 
-DEFAULT_MODEL = "qwen3.5-4b"
+DEFAULT_MODEL = DEFAULT_LOCAL_MODEL
 MODELS = {m.name.lower(): m for m in (
     Model("Qwen3.5-4B", "e87f176479d0855a907a41277aca2f8ee7a09523", 2740937888,
           "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),

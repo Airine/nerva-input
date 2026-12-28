@@ -34,11 +34,13 @@ CONFIG_ENV_MAP = {
 }
 
 
-DEFAULT_CONFIG = """# Best Input Method config
+DEFAULT_LOCAL_MODEL = "qwen3-4b-instruct-2507"
+
+DEFAULT_CONFIG = f"""# Best Input Method config
 
 [ai]
 mode = "local"  # local, offline, or deepseek (explicitly sends composition to the cloud)
-model = "qwen3.5-4b"
+model = "{DEFAULT_LOCAL_MODEL}"
 idle_seconds = 900
 # server = "/absolute/path/to/llama-server"
 # gguf = "/absolute/path/to/a/trusted.gguf"
