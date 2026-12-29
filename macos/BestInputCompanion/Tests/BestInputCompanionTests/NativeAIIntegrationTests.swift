@@ -57,6 +57,19 @@ private struct ResultFrame: Decodable {
 
     var decode = EngineFrame(.decode)
     decode.body.raw = "wozaixie code review"
+    let single = try await sendFrame(decode, via: sender)
+    #expect(single.ai != "loading")
+    var keep = EngineFrame(.rerank)
+    keep.body.raw = decode.body.raw
+    keep.body.candidates = ["我在写 code review"]
+    let kept = try await sendFrame(keep, via: sender)
+    #expect(kept.candidates.first?.source == "baseline")
+    #expect(!FileManager.default.fileExists(atPath: home.appending(path: "server.pid").path))
+
+    var warm = EngineFrame(.rerank)
+    warm.body.raw = "wo"
+    warm.body.candidates = ["我", "握"]
+    _ = try await sendFrame(warm, via: sender)
     for _ in 0..<100 {
         if try await sendFrame(decode, via: sender).ai == "local" { break }
         try await Task.sleep(for: .milliseconds(30))

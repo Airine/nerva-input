@@ -7,7 +7,7 @@ from best_input_method.baseline import BaselineAdapter, RimeUnavailable
 from best_input_method.core.models import Candidate, Span, SpanKind
 from best_input_method.lexicon import EnglishLexicon
 from best_input_method.lexicon.english import SENTENCE_MARKS
-from best_input_method.lexicon.pinyin import analyze
+from best_input_method.lexicon.pinyin import MAX_PINYIN_LENGTH, analyze, has_anchor
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,8 @@ class CompositionEngine:
         probe_deadline = perf_counter() + 0.013
         compact_raw = "".join(raw.split())
         tokens = self._tokens(raw)
+        if len(tokens) == 1 and len(compact_raw) > MAX_PINYIN_LENGTH:
+            return [self._fallback_candidate(raw)]
         english_matches = self.lexicon.find_matches(raw)
         if len(tokens) <= 1 and not english_matches:
             if self.lexicon.contains_joined_phrase(compact_raw):
@@ -109,22 +111,33 @@ class CompositionEngine:
         # A trailing stop is literal text even if the active schema uses it
         # to page a menu. Keep its original width and compact-input offsets.
         stem = raw.rstrip(SENTENCE_MARKS)
-        if not stem:
+        if not stem or len(stem) > MAX_PINYIN_LENGTH:
             return [self._fallback_candidate(raw)]
         spelling = analyze(stem)
+        unknown = (not spelling.syllables and not spelling.incomplete and len(stem) >= 5
+                   and stem.isascii() and stem.isalpha() and stem.islower())
+        if unknown and len(stem) >= 10 and not has_anchor(stem):
+            # Even a fully Chinese abbreviation of a long unknown English
+            # word can be nonsense. Do not ask Luna to guess every initial.
+            return [self._fallback_candidate(raw)]
         # Probe the best spelling first. Luna also accepts initials, so even
         # a fully Chinese menu can be an abbreviation of a misspelling.
         candidates = self.baseline.decode_pinyin(spelling.compact if spelling.edits else stem).candidates
+        if unknown and (not candidates or re.search("[a-z]", candidates[0].text)):
+            # A partial abbreviation of an unknown word is unsafe to commit.
+            # Keep the original keys intact for manual input or local recovery.
+            return [self._fallback_candidate(raw)]
         if spelling.edits:
             # Rime menus include prefix-only alternatives. Never let a pick
             # for a repaired sentence silently discard the rest of the input.
             candidates = [
                 c.model_copy(update={"spans": [Span(raw=stem, start=0, end=len(stem),
                                                      kind=SpanKind.PINYIN, candidates=[c.text])]})
-                for c in candidates if len(c.text) == len(spelling.syllables)
+                for c in candidates if spelling.accepts(c.text)
                 and re.fullmatch(r"[\u3400-\u9fff]+", c.text)
             ]
-        if (5 < len(spelling.syllables) <= 20
+        if (5 < spelling.min_syllables <= 20
+                and (not spelling.edits or has_anchor(spelling.compact))
                 and (not candidates or re.search("[a-zA-Z]", candidates[0].text))):
             # Split only after a failed full read. Share one deadline across
             # at most four warm bridge calls, keeping the original raw offsets.
@@ -132,8 +145,9 @@ class CompositionEngine:
             for chunk in spelling.chunks():
                 if perf_counter() >= probe_deadline:
                     break
-                part = self.baseline.probe_pinyin("".join(chunk), probe_deadline)
-                if not part or len(part) != len(chunk) or not re.fullmatch(r"[\u3400-\u9fff]+", part):
+                word = "".join(chunk)
+                part = self.baseline.probe_pinyin(word, probe_deadline)
+                if not part or not analyze(word).accepts(part) or not re.fullmatch(r"[\u3400-\u9fff]+", part):
                     break
                 parts.append(part)
             else:

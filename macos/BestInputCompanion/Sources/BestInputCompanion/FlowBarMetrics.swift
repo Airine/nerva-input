@@ -53,7 +53,7 @@ enum FlowBarMetrics {
                 ]).width
                 return width > panelWidth - 120
             }
-            let width = min(expanded ? expandedWidth : panelWidth, screenWidth - 24)
+            let width = max(360, min(expanded ? expandedWidth : panelWidth, screenWidth - 24))
             rows = visible.map { candidate in
                 let selected = candidate.index == state.selectedCandidateIndex
                 let limit = visible.count <= 2 || selected ? 3 : (visible.count <= 4 ? 2 : 1)
@@ -64,7 +64,7 @@ enum FlowBarMetrics {
                 let textWidth = width - 2 * (groupLeftRightPadding + rowLeftRightPadding + rowGap)
                     - badgeWidth - detailWidth
                 let bounds = (candidate.text as NSString).boundingRect(
-                    with: NSSize(width: textWidth - 6, height: .greatestFiniteMagnitude),
+                    with: NSSize(width: max(1, textWidth - 6), height: .greatestFiniteMagnitude),
                     options: [.usesLineFragmentOrigin, .usesFontLeading],
                     attributes: [.font: NSFont.systemFont(ofSize: 14.5, weight: selected ? .semibold : .regular)]
                 )

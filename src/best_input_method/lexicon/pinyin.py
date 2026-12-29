@@ -1,6 +1,6 @@
 """Bounded spelling analysis shared by offline decoding and local recovery."""
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from string import ascii_lowercase
 
 
@@ -33,7 +33,13 @@ nihao xiexie zaijian zhongwen pinyin shuru shurufa dacuo cuowu xiecuo
 zenme shenme weishenme yigezi jintian mingtian pengyou dianhua zhongguo
 haode keyi bixu yaoqiu yidian woai xihuan gongzuo diannao wangluo
 """.split())
+# A cheap edit to a known phrase is evidence in itself. Edits to arbitrary
+# syllables need a separate intact phrase in the input, even in a long word.
+_ANCHORS = _COMMON | frozenset("""
+woshi woyao wozai biru woguyi ruguo zhege women xianzai yijing
+""".split())
 _SYLLABLE_LENGTH = max(map(len, _SYLLABLES))
+MAX_PINYIN_LENGTH = 128
 _MAX_LENGTH = max(map(len, _SYLLABLES | _COMMON))
 _PREFIXES = {s[:i] for s in _SYLLABLES for i in range(1, len(s))}
 _ROWS = ("qwertyuiop", "asdfghjkl", "zxcvbnm")
@@ -77,11 +83,23 @@ def _edit_index() -> dict[str, tuple[int, str]]:
 _EDITS = _edit_index()
 
 
+def has_anchor(word: str) -> bool:
+    return any(phrase in word for phrase in _ANCHORS)
+
+
 @dataclass(frozen=True)
 class Spelling:
     syllables: tuple[str, ...] = ()
+    max_syllables: int = 0
     edits: int = 0
     incomplete: bool = False
+
+    @property
+    def min_syllables(self) -> int:
+        return len(self.syllables)
+
+    def accepts(self, text: str) -> bool:
+        return self.min_syllables <= len(text) <= self.max_syllables
 
     @property
     def compact(self) -> str:
@@ -93,9 +111,10 @@ class Spelling:
 
 
 def _split(word: str) -> Spelling:
-    # Prefer fewer syllables. Store one back pointer per boundary, including
-    # for very long pastes that exceed the spelling repair limit.
+    # Keep the shortest reading for probes, but count both extremes of every
+    # legal segmentation. E.g. yue and yu e share the same input boundary.
     steps = [len(word) + 1] * (len(word) + 1)
+    longest = [0] * len(steps)
     steps[0] = 0
     prev = [-1] * len(steps)
     partial = False
@@ -103,7 +122,10 @@ def _split(word: str) -> Spelling:
         if steps[i] > len(word):
             continue
         for j in range(i + 1, min(len(word), i + _SYLLABLE_LENGTH) + 1):
-            if word[i:j] in _SYLLABLES and steps[i] + 1 < steps[j]:
+            if word[i:j] not in _SYLLABLES:
+                continue
+            longest[j] = max(longest[j], longest[i] + 1)
+            if steps[i] + 1 < steps[j]:
                 steps[j], prev[j] = steps[i] + 1, i
         if len(word) - i < _SYLLABLE_LENGTH and word[i:] in _PREFIXES:
             partial = True
@@ -114,19 +136,22 @@ def _split(word: str) -> Spelling:
     while end:
         parts.append(word[prev[end]:end])
         end = prev[end]
-    return Spelling(tuple(reversed(parts)))
+    return Spelling(tuple(reversed(parts)), longest[-1])
 
 
-def analyze(word: str) -> Spelling:
-    if not word.isascii() or not word.isalpha() or not word.islower():
+def analyze(word: str, *, recovery: bool = False) -> Spelling:
+    if len(word) > MAX_PINYIN_LENGTH or not word.isascii() or not word.isalpha() or not word.islower():
         return Spelling()
     exact = _split(word)
-    if exact.syllables or not 5 <= len(word) <= 128:
+    if exact.syllables or len(word) < 5:
         return exact
 
     # One best path per boundary, never a product of spelling alternatives.
-    # A second error is only plausible in long runs.
+    # Allow a third error only for residuals with a long intact context.
+    anchored = len(word) >= 10 and has_anchor(word)
     limit = 2 if len(word) >= 16 else 1
+    if recovery and anchored and len(word) >= 24:
+        limit = 3
     best = {0: (0, 0, "")}
     for i in range(len(word)):
         if i not in best:
@@ -138,11 +163,9 @@ def analyze(word: str) -> Spelling:
                 candidate = (edits, score + (3 if len(chunk) == 1 else 1), prefix + chunk)
             elif edits < limit and (repair := _EDITS.get(chunk)):
                 cost, fixed = repair
-                # A short unknown English word can be one edit away from
-                # pinyin. Require stronger evidence than for a long sentence.
                 if exact.incomplete and cost != 0:
                     continue  # Keep typing prefixes, except known swaps like yi ge iz.
-                if (len(word) < 10 and cost > 3) or (len(word) < 16 and cost == 4):
+                if cost > 3 and (not anchored or (cost == 4 and len(word) < 16)):
                     continue
                 candidate = (edits + 1, score + cost, prefix + fixed)
             else:
@@ -152,7 +175,7 @@ def analyze(word: str) -> Spelling:
     if len(word) not in best:
         return exact
     edits, _, fixed = best[len(word)]
-    syllables = _split(fixed).syllables
-    if len(syllables) < (2 if edits == 1 else 5):
+    spelling = _split(fixed)
+    if spelling.min_syllables < 3 * edits - 1 or sum(len(s) == 1 for s in spelling.syllables) > 1:
         return exact
-    return Spelling(syllables, edits)
+    return replace(spelling, edits=edits)

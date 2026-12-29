@@ -14,9 +14,11 @@ import httpx
 
 from best_input_method.baseline import create_baseline_runtime, RimeBaselineAdapter
 from best_input_method.config import load_app_environment
-from best_input_method.llm.operations import PROMPTS
+from best_input_method.llm import recovery
+from best_input_method.llm.operations import PROMPTS, protected
 from best_input_method.llm.runtime import ModelHost
 from best_input_method.lexicon import EnglishLexicon
+from best_input_method.service.models import EnhancementRequest
 from best_input_method.service.server import EngineService, MAX_REQUEST_BYTES, encode_json
 
 
@@ -55,7 +57,7 @@ async def _serve_pipe(service: EngineService, source, sink) -> None:
 
         async def enhance(path: str, ident: str, body: bytes) -> None:
             try:
-                _, result = await service.enhance(path, body, service.client or host.client, http, host.status)
+                _, result = await service.enhance(path, body, service.client or host.client, http, host=host)
             except asyncio.CancelledError:
                 return
             except Exception:
@@ -112,17 +114,25 @@ async def _serve_pipe(service: EngineService, source, sink) -> None:
                         if path in PROMPTS:
                             if path in active:
                                 cancel(path)
-                            host.touch()
                             task = asyncio.create_task(enhance(path, ident, encode_json(body)))
                             active[path] = (ident, task)
                             continue
                         if path != "/decode":
                             raise ValueError
+                        frame = body
                         line = encode_json(body)
-                    host.touch()
                     status, response = await asyncio.to_thread(service.handle, "POST", "/decode", line)
                     if status != 200:
                         raise ValueError
+                    # A single complete candidate cannot be reranked. Avoid
+                    # even starting an idle local model for that composition.
+                    candidates = response["candidates"]
+                    if len(candidates) > 1:
+                        host.touch()
+                    elif host.server and candidates and any("a" <= c <= "z" for c in candidates[0]["text"]):
+                        request = EnhancementRequest(raw=frame["raw"], candidates=[candidates[0]["text"]])
+                        if recovery.plan(request, protected(request)):
+                            host.touch()
                     if ident:
                         response["ai"] = host.status if not host.client else (
                             "local" if host.client.local else "deepseek"

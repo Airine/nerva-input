@@ -60,17 +60,22 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         requiresAccessibilityPermission: Bool = false
     ) {
         guard let panel = window as? NSPanel else { return }
+        self.placement = placement
         self.targetApplicationPID = targetApplicationPID
         self.targetFocusedElement = targetFocusedElement
         self.requiresAccessibilityPermission = requiresAccessibilityPermission
         if let rawInput {
             setRawInput(rawInput)
+        } else {
+            position(panel, size: panel.frame.size)
         }
         if requiresAccessibilityPermission {
             statusLabel.stringValue = "AX REQUIRED"
         }
-        self.placement = placement
-        position(panel, size: panel.frame.size)
+        present(panel)
+    }
+
+    private func present(_ panel: NSPanel) {
         panel.orderFront(nil)
         panel.orderFrontRegardless()
         if presentationMode.activatesApplication {
@@ -86,8 +91,13 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         snapshot: FlowBarSnapshotMessage,
         placement: FlowPlacement = FlowPlacement(edge: .bottom, expansion: .up)
     ) {
+        guard let panel = window as? NSPanel else { return }
+        self.placement = placement
+        targetApplicationPID = nil
+        targetFocusedElement = nil
+        requiresAccessibilityPermission = false
         apply(snapshot)
-        show(placement: placement, requiresAccessibilityPermission: false)
+        present(panel)
     }
 
     func clearSnapshot() {

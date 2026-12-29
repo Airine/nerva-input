@@ -57,3 +57,13 @@ import Testing
         #expect(layout(long, count: count).size.height < 380)
     }
 }
+
+@MainActor @Test func narrowScreensKeepPositiveTextAndBoundedRows() {
+    for width in [0.0, 100, 320, 384] {
+        let narrow = layout(String(repeating: "拼音输入法", count: 50), count: 5, width: width)
+        #expect(narrow.size.width == 360)
+        #expect(narrow.size.height < 380)
+        #expect(narrow.rows.allSatisfy { $0.textWidth > 6 && $0.height > 0 })
+    }
+    #expect(layout("你好", width: 385).size.width == 361)
+}

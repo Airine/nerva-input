@@ -1,8 +1,11 @@
+import re
+
 from best_input_method.core.models import Span, SpanKind
-from best_input_method.lexicon.pinyin import analyze
+from best_input_method.lexicon.pinyin import analyze, has_anchor
 
 
 SENTENCE_MARKS = ",.?!;:，。？！；：、…"
+_ENGLISH_SHAPE = re.compile(r"ck|th|(?:cate|late|pate|tion|ment|able|ing)$")
 
 
 class EnglishLexicon:
@@ -56,6 +59,28 @@ class EnglishLexicon:
                 "update",
                 "failure",
                 "performance",
+                "localhost",
+                "docker",
+                "redis",
+                "postgres",
+                "postgresql",
+                "linux",
+                "chrome",
+                "safari",
+                "window",
+                "server",
+                "config",
+                "engine",
+                "review",
+                "library",
+                "terminal",
+                "keyboard",
+                "processor",
+                "connector",
+                "package",
+                "browser",
+                "developer",
+                "test",
                 "code",
                 "tui",
                 "llm",
@@ -121,8 +146,9 @@ class EnglishLexicon:
             literal = not word or any(mark in word for mark in "@/_.-+:{}")
             # Standalone initials/incomplete syllables belong to Rime. Named
             # English terms have already been matched above in either context.
-            if not literal and ((len(tokens) == 1 and word == token)
-                                or not self._looks_like_unknown_english(word)):
+            if not literal and not self._looks_like_unknown_english(
+                word, standalone=len(tokens) == 1 and word == token
+            ):
                 continue
             matches.append(
                 Span(
@@ -136,12 +162,25 @@ class EnglishLexicon:
             )
         return matches
 
-    def _looks_like_unknown_english(self, token: str) -> bool:
+    def _looks_like_unknown_english(self, token: str, *, standalone: bool = False) -> bool:
         normalized = token.lower()
         if len(normalized) < 2 or not normalized.isascii() or not normalized.isalpha():
             return False
-        spelling = analyze(normalized)
-        return not spelling.syllables or (spelling.edits > 0 and token != normalized)
+        # Short standalone fragments can still be under composition. A
+        # boundary or a longer stem makes English morphology more reliable.
+        shape = _ENGLISH_SHAPE.search(normalized)
+        if standalone and (len(token) < 7 or not shape):
+            return False
+        spelling = analyze(normalized, recovery=True)
+        # -ing also occurs in valid pinyin (yiding), while some English
+        # suffixes split into unrelated syllables (si mu la te).
+        if shape and not has_anchor(normalized) and (
+            not spelling.syllables or (len(token) >= 7 and not normalized.endswith("ing"))
+        ):
+            return True
+        if spelling.edits:
+            return token != normalized
+        return not standalone and not spelling.syllables
 
     def _tokens(self, raw: str) -> list[tuple[str, int, int]]:
         tokens: list[tuple[str, int, int]] = []

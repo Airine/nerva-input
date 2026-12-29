@@ -18,6 +18,7 @@ class RecordingBaseline(MockBaselineAdapter):
         "zhongwen": ["中文"], "pinyin": ["拼音"], "zenmeyang": ["怎么样"],
         "yigezi": ["一个字"], "woguyidacuoyigezi": ["我故意打错一个字"],
         "dacuoyidiandiandoubuxingma": ["打错一点点都不行吗"],
+        "yuebuzuzenmeyang": ["余额不足怎么样"], "yao": ["要"],
     }
 
     def __init__(self):
@@ -35,6 +36,7 @@ class RecordingBaseline(MockBaselineAdapter):
     ("zhognwen", "中文"), ("zhomgwen", "中文"),
     ("pinyni", "拼音"), ("zenmyang", "怎么样"), ("yigeiz", "一个字"),
     ("nihao", "你好"), ("pinyin", "拼音"),
+    ("yuebuzuzenmyang", "余额不足怎么样"),
 ])
 def test_bounded_repair_before_abbreviation_keeps_original_offsets(raw, expected):
     baseline = RecordingBaseline()
@@ -58,6 +60,8 @@ def test_english_boundaries_and_punctuation_survive_repairs():
 @pytest.mark.parametrize("term", [
     "rime", "typo", "kubernetes", "architecture", "performance", "middleware", "typescript",
     "rerank", "rewrite", "llama", "qwen", "Code Review", "pull request", "GitHub",
+    "localhost", "docker", "redis", "postgres", "linux", "chrome", "safari", "window",
+    "server", "config", "engine", "review",
 ])
 def test_protected_terms_never_reach_the_baseline(term):
     baseline = RecordingBaseline()
@@ -65,6 +69,41 @@ def test_protected_terms_never_reach_the_baseline(term):
     assert engine.decode(term)[0].text == term
     assert engine.decode("nihso " + term)[0].text == "你好 " + term
     assert baseline.calls == ["nihao"]
+
+
+@pytest.mark.parametrize("word", [
+    "authenticate", "concatenate", "accumulate", "encapsulate", "recalculate",
+    "abecedarian", "acupuncture", "adenomalacia", "documentation", "background", "simulate",
+])
+def test_english_words_cannot_be_repaired_or_reassembled_as_chinese(word):
+    assert not analyze(word, recovery=True).edits
+    baseline = RecordingBaseline()
+    top = CompositionEngine(baseline, EnglishLexicon.default()).decode("wo yao " + word)[0]
+    assert top.text == "我 要 " + word
+    assert [s.raw for s in top.spans if s.protected] == [word]
+    assert CompositionEngine(baseline, EnglishLexicon.default()).decode(word)[0].text == word
+    assert baseline.calls == ["wo", "yao"]
+
+
+@pytest.mark.parametrize(("raw", "minimum", "maximum"), [
+    ("yue", 1, 2), ("xian", 1, 2), ("tian", 1, 2), ("yuan", 1, 2), ("kuai", 1, 2),
+    ("quxian", 2, 3), ("yuebuzuzenmyang", 6, 7), ("yuexian", 2, 4), ("nihao", 2, 3),
+])
+def test_ambiguous_syllable_boundaries(raw, minimum, maximum):
+    spelling = analyze(raw)
+    assert (spelling.min_syllables, spelling.max_syllables) == (minimum, maximum)
+
+
+def test_large_pastes_and_unconsumed_unknown_runs_keep_all_raw_keys():
+    baseline = RecordingBaseline()
+    engine = CompositionEngine(baseline, EnglishLexicon.default())
+    for raw in ("z" * 129, "zh" * 1024, "nihao" * 200):
+        assert engine.decode(raw)[0].text == raw
+    assert baseline.calls == []
+    baseline._dictionary = {"qahftrxw": ["亲爱回复trxw"]}
+    raw = "qahftrxw"
+    assert engine.decode(raw)[0].text == raw
+    assert baseline.calls == [raw]
 
 
 def test_unfinished_and_pathological_words_do_not_trigger_edit_search():

@@ -122,7 +122,7 @@ async def test_wall_clock_timeout_keeps_original_candidates():
     client.settings.timeout_seconds = 0.03
     async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as http:
         _, data = await EngineService.for_test().enhance(
-            "/rerank", b'{"raw":"ni","candidates":["ni"]}', client, http
+            "/rerank", b'{"raw":"ni","candidates":["ni","ni2"]}', client, http
         )
     assert data["status"] == "timeout" and data["candidates"][0]["text"] == "ni"
 
@@ -150,6 +150,15 @@ def test_stdio_mock_server_cancel_concurrency_and_eof_cleanup(tmp_path):
     try:
         proc.stdin.write(b'{"raw":"wo"}\n')
         assert "id" not in receive()
+        send("single", "/decode", raw="wozaixie code review")
+        assert receive()["ai"] == "unavailable"
+        send("keep", "/rerank", raw="wozaixie code review", candidates=["我在写 code review"])
+        unchanged = receive()
+        assert unchanged["status"] == "ok"
+        assert unchanged["candidates"] == [{"text": "我在写 code review", "source": "baseline"}]
+        assert not (tmp_path / "server.pid").exists()
+        send("cold", "/rerank", raw="wo", candidates=["我", "握"])
+        assert receive()["status"] == "loading"
         wait_for(tmp_path / "warm-1")
         for i in range(30):
             send(str(i), "/decode", raw="wo")

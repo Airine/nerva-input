@@ -1,5 +1,7 @@
 import json
 from pathlib import Path
+import random
+import string
 import subprocess
 
 import pytest
@@ -51,6 +53,8 @@ def test_real_bridge_keeps_committed_prefix_and_literal_braces(tmp_path):
 
 def test_persistent_bridge_resets_across_bilingual_and_cancelled_input(tmp_path, monkeypatch):
     from best_input_method.baseline import RimeBaselineAdapter
+    from best_input_method.llm.operations import checked_candidates
+    from best_input_method.service.models import EnhancementRequest
     from best_input_method.service.server import EngineService
 
     root = Path("tools/rime_bridge").resolve()
@@ -73,8 +77,33 @@ def test_persistent_bridge_resets_across_bilingual_and_cancelled_input(tmp_path,
             ("dacuoyidiandiandoubuxingma rime", "打错一点点都不行吗 rime"),
             ("docuo", "打错"), ("nihso", "你好"), ("zhongwne", "中文"),
             ("pinyni", "拼音"), ("yigeiz", "一个字"), ("zenmyang", "怎么样"),
+            ("yuebuzuzenmyang", "余额不足怎么样"),
         ]:
             assert service.engine.decode(typed)[0].text == expected
+        for word in ("localhost", "docker", "postgres", "window", "server", "config"):
+            assert service.engine.decode(word)[0].text == word
+        for word in ("authenticate", "concatenate", "accumulate", "encapsulate", "recalculate"):
+            assert service.engine.decode("wo yao " + word)[0].text == "我 要 " + word
+
+        # Check the raw bridge, independently of the lexicon and fallback.
+        for word, tail in (("window", "indow"), ("server", "ver"), ("config", "ig")):
+            assert all(c.text.endswith(tail) for c in bridge.decode_pinyin(word).candidates)
+        assert bridge.decode_pinyin("nihao,config").candidates[0].text == "你好,从发ig"
+        assert "你hao" in [c.text for c in bridge.decode_pinyin("nihao").candidates]
+        random_word = "".join(random.Random(2).choices(string.ascii_lowercase, k=120))
+        assert bridge.decode_pinyin(random_word).candidates[0].text.endswith(random_word[4:])
+        assert service.engine.decode(random_word)[0].text == random_word
+
+        # Three errors exceed the offline budget. Both the raw fallback and
+        # the bridge's partial reading must permit bounded local recovery.
+        broken = "huizenmvyangbiruwoguyidvcuoyigeiz"
+        partial = bridge.decode_pinyin(broken).candidates[0].text
+        assert partial == "会怎么" + broken[7:]
+        fallback = service.engine.decode(broken)[0].text
+        assert fallback == broken
+        for top in (partial, fallback):
+            req = EnhancementRequest(raw=broken, candidates=[top])
+            assert checked_candidates("/rerank", req, {"text": text})[0].text == text
         for _ in range(2):
             assert bridge.decode_pinyin("nihao.wo").candidates[0].text == "你好.我"
             assert bridge.decode_pinyin("wo{BackSpace}").candidates[0].text == "wo{BackSpace}"
