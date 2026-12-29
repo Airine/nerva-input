@@ -1,11 +1,13 @@
-from dataclasses import dataclass
 from collections.abc import Callable
+from dataclasses import dataclass
+import re
 from time import perf_counter
 
 from best_input_method.baseline import BaselineAdapter, RimeUnavailable
 from best_input_method.core.models import Candidate, Span, SpanKind
 from best_input_method.lexicon import EnglishLexicon
 from best_input_method.lexicon.english import SENTENCE_MARKS
+from best_input_method.lexicon.pinyin import MAX_PINYIN_LENGTH, analyze, has_anchor
 
 
 @dataclass(frozen=True)
@@ -47,14 +49,17 @@ class CompositionEngine:
     def decode(self, raw: str) -> list[Candidate]:
         if not raw.strip():
             return []
+        probe_deadline = perf_counter() + 0.013
         compact_raw = "".join(raw.split())
         tokens = self._tokens(raw)
+        if len(tokens) == 1 and len(compact_raw) > MAX_PINYIN_LENGTH:
+            return [self._fallback_candidate(raw)]
         english_matches = self.lexicon.find_matches(raw)
         if len(tokens) <= 1 and not english_matches:
             if self.lexicon.contains_joined_phrase(compact_raw):
                 return [self._fallback_candidate(raw)]
             try:
-                return self._decode_pinyin(compact_raw) or [
+                return self._decode_pinyin(compact_raw, probe_deadline) or [
                     self._fallback_candidate(raw)
                 ]
             except RimeUnavailable:
@@ -63,7 +68,7 @@ class CompositionEngine:
         if not english_matches:
             # Native IME users may separate syllables with spaces.
             try:
-                combined = self._decode_pinyin(compact_raw)
+                combined = self._decode_pinyin(compact_raw, probe_deadline)
                 if combined and combined[0].text != compact_raw:
                     return combined
             except RimeUnavailable:
@@ -88,7 +93,7 @@ class CompositionEngine:
                 continue
 
             self._append_pinyin_segment(
-                token.raw, token.start, decode_started_at, parts, spans, score_parts
+                token.raw, token.start, decode_started_at, probe_deadline, parts, spans, score_parts
             )
             token_index += 1
 
@@ -102,13 +107,53 @@ class CompositionEngine:
             )
         ]
 
-    def _decode_pinyin(self, raw: str) -> list[Candidate]:
+    def _decode_pinyin(self, raw: str, probe_deadline: float) -> list[Candidate]:
         # A trailing stop is literal text even if the active schema uses it
         # to page a menu. Keep its original width and compact-input offsets.
         stem = raw.rstrip(SENTENCE_MARKS)
-        if not stem:
+        if not stem or len(stem) > MAX_PINYIN_LENGTH:
             return [self._fallback_candidate(raw)]
-        candidates = self.baseline.decode_pinyin(stem).candidates
+        spelling = analyze(stem)
+        unknown = (not spelling.syllables and not spelling.incomplete and len(stem) >= 5
+                   and stem.isascii() and stem.isalpha() and stem.islower())
+        if unknown and len(stem) >= 10 and not has_anchor(stem):
+            # Even a fully Chinese abbreviation of a long unknown English
+            # word can be nonsense. Do not ask Luna to guess every initial.
+            return [self._fallback_candidate(raw)]
+        # Probe the best spelling first. Luna also accepts initials, so even
+        # a fully Chinese menu can be an abbreviation of a misspelling.
+        candidates = self.baseline.decode_pinyin(spelling.compact if spelling.edits else stem).candidates
+        if unknown and (not candidates or re.search("[a-z]", candidates[0].text)):
+            # A partial abbreviation of an unknown word is unsafe to commit.
+            # Keep the original keys intact for manual input or local recovery.
+            return [self._fallback_candidate(raw)]
+        if spelling.edits:
+            # Rime menus include prefix-only alternatives. Never let a pick
+            # for a repaired sentence silently discard the rest of the input.
+            candidates = [
+                c.model_copy(update={"spans": [Span(raw=stem, start=0, end=len(stem),
+                                                     kind=SpanKind.PINYIN, candidates=[c.text])]})
+                for c in candidates if spelling.accepts(c.text)
+                and re.fullmatch(r"[\u3400-\u9fff]+", c.text)
+            ]
+        if (5 < spelling.min_syllables <= 20
+                and (not spelling.edits or has_anchor(spelling.compact))
+                and (not candidates or re.search("[a-zA-Z]", candidates[0].text))):
+            # Split only after a failed full read. Share one deadline across
+            # at most four warm bridge calls, keeping the original raw offsets.
+            parts = []
+            for chunk in spelling.chunks():
+                if perf_counter() >= probe_deadline:
+                    break
+                word = "".join(chunk)
+                part = self.baseline.probe_pinyin(word, probe_deadline)
+                if not part or not analyze(word).accepts(part) or not re.fullmatch(r"[\u3400-\u9fff]+", part):
+                    break
+                parts.append(part)
+            else:
+                text = "".join(parts)
+                span = Span(raw=stem, start=0, end=len(stem), kind=SpanKind.PINYIN, candidates=[text])
+                candidates = [Candidate(text=text, spans=[span], source="local")]
         if stem == raw:
             return candidates
         suffix = raw[len(stem):]
@@ -137,6 +182,7 @@ class CompositionEngine:
         raw: str,
         start: int,
         started_at: float,
+        probe_deadline: float,
         parts: list[str],
         spans: list[Span],
         score_parts: dict[str, float],
@@ -169,7 +215,7 @@ class CompositionEngine:
             return
 
         try:
-            baseline_candidates = self._decode_pinyin(raw)
+            baseline_candidates = self._decode_pinyin(raw, probe_deadline)
         except Exception:
             baseline_candidates = []
         candidate = (

@@ -122,7 +122,7 @@ async def test_wall_clock_timeout_keeps_original_candidates():
     client.settings.timeout_seconds = 0.03
     async with httpx.AsyncClient(transport=httpx.MockTransport(slow)) as http:
         _, data = await EngineService.for_test().enhance(
-            "/rerank", b'{"raw":"ni","candidates":["ni"]}', client, http
+            "/rerank", b'{"raw":"ni","candidates":["ni","ni2"]}', client, http
         )
     assert data["status"] == "timeout" and data["candidates"][0]["text"] == "ni"
 
@@ -150,13 +150,22 @@ def test_stdio_mock_server_cancel_concurrency_and_eof_cleanup(tmp_path):
     try:
         proc.stdin.write(b'{"raw":"wo"}\n')
         assert "id" not in receive()
+        send("single", "/decode", raw="wozaixie code review")
+        assert receive()["ai"] == "unavailable"
+        send("keep", "/rerank", raw="wozaixie code review", candidates=["我在写 code review"])
+        unchanged = receive()
+        assert unchanged["status"] == "ok"
+        assert unchanged["candidates"] == [{"text": "我在写 code review", "source": "baseline"}]
+        assert not (tmp_path / "server.pid").exists()
+        send("cold", "/rerank", raw="wo", candidates=["我", "握"])
+        assert receive()["status"] == "loading"
         wait_for(tmp_path / "warm-1")
         for i in range(30):
             send(str(i), "/decode", raw="wo")
             if receive()["ai"] == "local":
                 break
             time.sleep(0.02)
-        send("r1", "/rerank", raw="slow", candidates=["我"])
+        send("r1", "/rerank", raw="slow", candidates=["我", "握"])
         wait_for(tmp_path / "started")
         send("d2", "/decode", raw="wozaixie code review")
         assert receive()["candidates"][0]["text"] == "我在写 code review"
@@ -168,7 +177,7 @@ def test_stdio_mock_server_cancel_concurrency_and_eof_cleanup(tmp_path):
         send("r2", "/rerank", raw="wo", candidates=["握", "我"])
         result = receive()
         assert result["id"] == "r2" and [c["text"] for c in result["candidates"]] == ["我", "握"]
-        send("r3", "/rerank", raw="slow", candidates=["我"])
+        send("r3", "/rerank", raw="slow", candidates=["我", "握"])
         assert receive()["status"] == "timeout"
     finally:
         proc.stdin.close()
@@ -279,12 +288,14 @@ def test_local_pick_is_numbered_bounded_and_stable(count):
     req = EnhancementRequest(raw="di", candidates=candidates)
     body = completion(OpenAICompatClient(local_port=1), "/rerank", req)
     schema = body["response_format"]["json_schema"]
-    assert schema["strict"] and body["max_tokens"] == 12
+    assert schema["strict"] and body["max_tokens"] == 6
     assert schema["schema"] == {
         "type": "object", "required": ["pick"], "additionalProperties": False,
         "properties": {"pick": {"type": "integer", "minimum": 1, "maximum": count}},
     }
-    assert json.loads(body["messages"][1]["content"])["candidates"] == {
+    user = json.loads(body["messages"][1]["content"])
+    assert ("raw" in user) == (count > 1)
+    assert user["candidates"] == {
         str(i): text for i, text in enumerate(candidates, 1)
     }
     for index in range(count):

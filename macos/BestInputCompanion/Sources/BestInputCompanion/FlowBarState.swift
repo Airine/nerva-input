@@ -19,11 +19,11 @@ struct FlowBarState: Equatable {
     private(set) var selectedCandidateIndex: Int?
     private(set) var isCancelled = false
 
-    /// The panel has room for four rows. Tab must never select an invisible row.
+    /// Keep the active row on screen when Tab cycles beyond the first page.
     var visibleCandidates: ArraySlice<FlowCandidate> {
         let position = candidates.firstIndex { $0.index == selectedCandidateIndex } ?? 0
-        let start = min(max(0, position - 3), max(0, candidates.count - 4))
-        return candidates.dropFirst(start).prefix(4)
+        let count = FlowBarMetrics.maxVisibleRows
+        return candidates.dropFirst(max(0, position + 1 - count)).prefix(count)
     }
 
     mutating func setRawInput(_ value: String, placeholderHint: String? = nil) {

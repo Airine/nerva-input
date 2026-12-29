@@ -8,6 +8,25 @@ final class EnhancementTests: XCTestCase {
     private let second = EngineCandidate(text: "握", source: "baseline", score: 0)
     private let rewritten = EngineCandidate(text: "我。", source: "rewrite", score: nil)
 
+    func testOnlyLocalResidualsGetTheLongerWatchdogAndStaleRepairsAreIgnored() {
+        var input = BestInputInputSession { _ in [] }
+        let raw = "woguyi docuo yigezi typo"
+        let term = EngineCandidate.Span(raw: "typo", protected: true)
+        let residual = EngineCandidate(text: "我故意 docuo 一个字 typo", source: "local", score: 1, spans: [term])
+        let fixed = EngineCandidate(text: "我故意打错一个字 typo", source: "llm_generated", score: nil, spans: [term])
+        _ = input.handleText(raw, keyCode: 0)
+        let generation = input.generation
+        _ = input.updateCandidates([residual], for: raw, ai: "deepseek")
+        XCTAssertEqual(EngineClient.enhancementTimeout(.rerank, composition: input.composition), 0.9)
+        _ = input.updateCandidates([residual], for: raw, ai: "local")
+        XCTAssertEqual(EngineClient.enhancementTimeout(.rerank, composition: input.composition), 3)
+        _ = input.updateCandidates([fixed], for: raw, ai: "local")
+        XCTAssertEqual(EngineClient.enhancementTimeout(.rerank, composition: input.composition), 0.9)
+        _ = input.handleText("a", keyCode: 0)
+        _ = input.handleText(nil, keyCode: 51)
+        XCTAssertEqual(input.enhanced([fixed], status: "ok", for: raw, generation: generation, rewrite: false), .passThrough)
+    }
+
     func testShortcutIsExactAndOnlyDuringComposition() {
         XCTAssertTrue(BestInputKeyGate.rewrites(keyCode: 36, modifiers: [.control, .shift], composing: true))
         XCTAssertFalse(BestInputKeyGate.rewrites(keyCode: 36, modifiers: [.control, .shift], composing: false))

@@ -159,35 +159,54 @@ void append_commit(RimeApi* api, RimeSessionId session, std::string& prefix) {
   }
 }
 
+std::string unconsumed(const RimeComposition& composition, const std::string& input) {
+  // The selected preedit contains added syllable separators. Only the *tail*
+  // length is a raw byte count, so never use sel_end as an input offset.
+  if (composition.sel_end < 0 || composition.sel_end >= composition.length) {
+    return {};
+  }
+  const auto length = static_cast<size_t>(composition.length - composition.sel_end);
+  if (length <= input.size()) {
+    return input.substr(input.size() - length);
+  }
+  return composition.preedit ? composition.preedit + composition.sel_end : "";
+}
+
 std::vector<std::string> collect_candidates(
     RimeApi* api, RimeSessionId session, int limit, std::string prefix) {
   // A punctuation key can commit the first clause before the next menu appears.
   append_commit(api, session, prefix);
   std::vector<std::string> candidates;
+  const char* raw = RIME_API_AVAILABLE(api, get_input) ? api->get_input(session) : nullptr;
+  const std::string input = raw ? raw : "";
   RimeContext context{};
   RIME_STRUCT_INIT(RimeContext, context);
   if (api->get_context(session, &context)) {
     for (int i = 0; i < context.menu.num_candidates && static_cast<int>(candidates.size()) < limit; ++i) {
-      if (context.menu.candidates[i].text) {
-        candidates.emplace_back(prefix + context.menu.candidates[i].text);
+      const char* text = context.menu.candidates[i].text;
+      if (!text) {
+        continue;
+      }
+      // Coverage varies even within one menu ("你好" vs "你hao"). Highlight
+      // without selecting or committing, so this never trains the dictionary.
+      if (i == context.menu.highlighted_candidate_index) {
+        candidates.emplace_back(prefix + text + unconsumed(context.composition, input));
+      } else if (RIME_API_AVAILABLE(api, highlight_candidate_on_current_page) &&
+                 api->highlight_candidate_on_current_page(session, i)) {
+        RimeContext alternate{};
+        RIME_STRUCT_INIT(RimeContext, alternate);
+        if (api->get_context(session, &alternate)) {
+          candidates.emplace_back(prefix + text + unconsumed(alternate.composition, input));
+          api->free_context(&alternate);
+        }
       }
     }
     api->free_context(&context);
   }
 
-  if (candidates.empty() && RIME_API_AVAILABLE(api, candidate_list_begin)) {
-    RimeCandidateListIterator iterator{};
-    if (api->candidate_list_begin(session, &iterator)) {
-      while (static_cast<int>(candidates.size()) < limit && api->candidate_list_next(&iterator)) {
-        if (iterator.candidate.text) {
-          candidates.emplace_back(prefix + iterator.candidate.text);
-        }
-      }
-      api->candidate_list_end(&iterator);
-    }
-  }
-  if (candidates.empty() && !prefix.empty()) {
-    candidates.push_back(prefix);
+  // An iterator without a composition cannot tell us what it consumed.
+  if (candidates.empty() && (!prefix.empty() || !input.empty())) {
+    candidates.push_back(prefix + input);
   }
   return candidates;
 }
@@ -198,6 +217,14 @@ void decode(RimeApi* api, RimeSessionId session, const std::string& input) {
   if (input.find_first_of("{}") != std::string::npos ||
       std::any_of(input.begin(), input.end(), [](unsigned char ch) { return ch < 32 || ch > 126; })) {
     print_candidates({input});
+    return;
+  }
+  // A frame already contains the complete composition. For plain pinyin,
+  // build one syllable graph instead of rebuilding it after every key.
+  // Punctuation and hotkeys still need the commit handling below.
+  if (!input.empty() && input.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos &&
+      RIME_API_AVAILABLE(api, set_input) && api->set_input(session, input.c_str())) {
+    print_candidates(collect_candidates(api, session, max_candidates(), {}));
     return;
   }
   std::string prefix;

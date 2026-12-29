@@ -57,6 +57,19 @@ private struct ResultFrame: Decodable {
 
     var decode = EngineFrame(.decode)
     decode.body.raw = "wozaixie code review"
+    let single = try await sendFrame(decode, via: sender)
+    #expect(single.ai != "loading")
+    var keep = EngineFrame(.rerank)
+    keep.body.raw = decode.body.raw
+    keep.body.candidates = ["我在写 code review"]
+    let kept = try await sendFrame(keep, via: sender)
+    #expect(kept.candidates.first?.source == "baseline")
+    #expect(!FileManager.default.fileExists(atPath: home.appending(path: "server.pid").path))
+
+    var warm = EngineFrame(.rerank)
+    warm.body.raw = "wo"
+    warm.body.candidates = ["我", "握"]
+    _ = try await sendFrame(warm, via: sender)
     for _ in 0..<100 {
         if try await sendFrame(decode, via: sender).ai == "local" { break }
         try await Task.sleep(for: .milliseconds(30))
@@ -90,6 +103,20 @@ private struct ResultFrame: Decodable {
     next.body.raw = "wo"
     let ranked = try await sendFrame(next, via: sender)
     #expect(ranked.candidates.map(\.text) == ["我", "握"])
+    if frozen != nil {
+        var typo = EngineFrame(.decode)
+        typo.body.raw = "woshishi ruguo you typo huizenmeyangbiruwoguyidocuoyigezi"
+        let offline = try await sendFrame(typo, via: sender)
+        #expect(offline.candidates.first?.text == "我试试 如果 有 typo 会怎么样比如我故意打错一个字")
+    }
+    var repair = EngineFrame(.rerank)
+    repair.body.raw = "woguyi docuo yigezi typo"
+    repair.body.candidates = ["我故意 docuo 一个字 typo"]
+    repair.body.protected_english_spans = ["typo"]
+    let recovered = try await sendFrame(repair, via: sender)
+    #expect(recovered.candidates.map(\.text) == ["我故意 打错 一个字 typo", "我故意 docuo 一个字 typo"])
+    #expect(recovered.candidates.first?.source == "llm_generated")
+
     let pid = try #require(Int32(String(contentsOf: home.appending(path: "server.pid"), encoding: .utf8)))
     pipe.shutdown()
     let status = Darwin.kill(pid, 0)

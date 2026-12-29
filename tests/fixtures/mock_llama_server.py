@@ -48,6 +48,12 @@ class Handler(BaseHTTPRequestHandler):
             warm.write_text(prompt["content"])
             self.respond({} if (home / "broken-warmup").exists() else {"choices": [{"message": {"content": "{"}}]})
             return
+        if slot == 1 and fmt["json_schema"]["schema"]["required"] == ["text"]:
+            assert warm.read_text() != prompt["content"]
+            assert body["raw"] == "woguyi docuo yigezi typo" and body["protected_english_spans"] == ["typo"]
+            content = json.dumps({"text": "我故意 打错 一个字 typo"})
+            self.respond({"choices": [{"message": {"content": content}}]})
+            return
         assert warm.read_text() == prompt["content"]
         if body.get("raw") == "slow":
             (home / "started").touch()
@@ -55,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
                 (home / "disconnected").touch()
             return
         if slot == 1:
-            assert data["max_tokens"] <= 12
+            assert data["max_tokens"] == 6
             index = len(body["candidates"])
             assert fmt["json_schema"]["schema"]["properties"]["pick"]["maximum"] == index
             result = {"pick": index}

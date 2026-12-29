@@ -25,3 +25,9 @@ printf '%s\n' wozaixie | "$BEST_INPUT_METHOD_RIME_COMMAND" --stdin luna_pinyin_s
 - `BEST_INPUT_METHOD_RIME_SCHEMA` 默认使用 `luna_pinyin_simp`。命令行评测应设置 `BEST_INPUT_METHOD_BASELINE=rime`，参见 [CLI 文档](../../docs/cli.md)。
 
 若遇到「Rime baseline unavailable」，依次检查可执行文件、方案和写入权限。用上方的独立命令确认桥接器能返回候选，再执行 `bim eval fixtures/composition_cases.jsonl`。不要为了修复命令行环境去修改系统输入法或全局词库。
+
+## 拼音容错
+
+默认的 `luna_pinyin_simp` 延续 Luna 的简拼、`gn/ng`、`iou/iu`、`uei/ui` 和 `uen/un` 规则。项目补丁追加 `mg/ng` 以及 `zh/z`、`ch/c`、`sh/s` 的低优先级纠错。旧工作目录若只有 `translator/dictionary` 补丁，需在新目录重新准备固定版本的词库，并核对清单。不要修改个人 Rime 用户目录。
+
+离线引擎先匹配英文短语，对不完整的 5–128 个小写字母尝试局部纠错。每个位置只保留代价最低的一条路径，16 个字母以上最多允许两次编辑。常见拼音词用于区分同距离的拼法，具体汉字和排序由 Rime 决定。纯小写整帧优先用 `set_input` 建一次音节图，标点和旧版桥保留逐键处理。整段未解出时，最多补查四段短拼音，整次输入共享 13 ms 探测期限，且只使用已经运行的桥。首次部署、常规主请求和模型推理不计入补查预算。
