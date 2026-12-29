@@ -64,6 +64,17 @@ def test_persistent_bridge_resets_across_bilingual_and_cancelled_input(tmp_path,
     bridge = RimeBaselineAdapter(command=str(binary), timeout_seconds=45)
     service = EngineService.for_test(baseline=bridge)
     try:
+        raw = "huizenmeyangbiruwoguyidocuoyigezi"
+        text = "会怎么样比如我故意打错一个字"
+        for typed, expected in [
+            (raw, text), (raw.replace("zenme", "zenm"), text),
+            ("woshishi ruguo you typo " + raw, "我试试 如果 有 typo " + text),
+            ("woguyi docuo yigezi", "我故意打错一个字"),
+            ("dacuoyidiandiandoubuxingma rime", "打错一点点都不行吗 rime"),
+            ("docuo", "打错"), ("nihso", "你好"), ("zhongwne", "中文"),
+            ("pinyni", "拼音"), ("yigeiz", "一个字"), ("zenmyang", "怎么样"),
+        ]:
+            assert service.engine.decode(typed)[0].text == expected
         for _ in range(2):
             assert bridge.decode_pinyin("nihao.wo").candidates[0].text == "你好.我"
             assert bridge.decode_pinyin("wo{BackSpace}").candidates[0].text == "wo{BackSpace}"

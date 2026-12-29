@@ -90,6 +90,20 @@ private struct ResultFrame: Decodable {
     next.body.raw = "wo"
     let ranked = try await sendFrame(next, via: sender)
     #expect(ranked.candidates.map(\.text) == ["我", "握"])
+    if frozen != nil {
+        var typo = EngineFrame(.decode)
+        typo.body.raw = "woshishi ruguo you typo huizenmeyangbiruwoguyidocuoyigezi"
+        let offline = try await sendFrame(typo, via: sender)
+        #expect(offline.candidates.first?.text == "我试试 如果 有 typo 会怎么样比如我故意打错一个字")
+    }
+    var repair = EngineFrame(.rerank)
+    repair.body.raw = "woguyi docuo yigezi typo"
+    repair.body.candidates = ["我故意 docuo 一个字 typo"]
+    repair.body.protected_english_spans = ["typo"]
+    let recovered = try await sendFrame(repair, via: sender)
+    #expect(recovered.candidates.map(\.text) == ["我故意 打错 一个字 typo", "我故意 docuo 一个字 typo"])
+    #expect(recovered.candidates.first?.source == "llm_generated")
+
     let pid = try #require(Int32(String(contentsOf: home.appending(path: "server.pid"), encoding: .utf8)))
     pipe.shutdown()
     let status = Darwin.kill(pid, 0)

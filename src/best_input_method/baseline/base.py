@@ -12,3 +12,7 @@ class BaselineResult(BaseModel):
 class BaselineAdapter:
     def decode_pinyin(self, raw: str) -> BaselineResult:
         raise NotImplementedError
+
+    def probe_pinyin(self, raw: str, deadline: float) -> str | None:
+        """Optional short lookup. Never start a subprocess for a speculative probe."""
+        return None

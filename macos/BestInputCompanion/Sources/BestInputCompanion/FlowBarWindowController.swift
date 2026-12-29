@@ -5,7 +5,7 @@ import AppKit
 final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
     private var state = FlowBarState()
     private let inputField = FlowInputField()
-    private let rawTextLabel = NSTextField(labelWithString: "")
+    private var placement = FlowPlacement(edge: .bottom, expansion: .up)
     private let tabHint = NSTextField(labelWithString: "切换")
     private let escapeHint = NSTextField(labelWithString: "取消")
     private let groupTitle = NSTextField(labelWithString: "候选")
@@ -29,7 +29,7 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         self.presentationMode = presentationMode
 
         let panel = FlowBarPanel(
-            contentRect: NSRect(x: 0, y: 0, width: FlowBarMetrics.panelWidth, height: 292),
+            contentRect: NSRect(origin: .zero, size: FlowBarMetrics.Layout(state: state, screenWidth: 1440).size),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -69,7 +69,8 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         if requiresAccessibilityPermission {
             statusLabel.stringValue = "AX REQUIRED"
         }
-        position(panel, placement: placement)
+        self.placement = placement
+        position(panel, size: panel.frame.size)
         panel.orderFront(nil)
         panel.orderFrontRegardless()
         if presentationMode.activatesApplication {
@@ -92,7 +93,6 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
     func clearSnapshot() {
         state = FlowBarState()
         inputField.stringValue = ""
-        rawTextLabel.stringValue = ""
         updateCandidates()
         window?.orderOut(nil)
     }
@@ -102,7 +102,6 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         if inputField.stringValue != state.rawInput {
             inputField.stringValue = state.rawInput
         }
-        rawTextLabel.stringValue = state.rawInput
         statusLabel.stringValue = snapshot.candidates.isEmpty ? "RAW" : "IME"
         engineLabel.stringValue = switch snapshot.ai {
         case "deepseek": "DeepSeek · 云端"
@@ -113,7 +112,7 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         escapeHint.stringValue = snapshot.rewriteState == nil ? "取消" : "返回"
         groupTitle.stringValue = snapshot.groupTitle
         groupTitle.textColor = state.activeGroup == .rewrite ? FlowBarPalette.accent : FlowBarPalette.text1
-        groupHint.stringValue = snapshot.rewriteState == nil ? "⌃⇧Return 改写  ·  Tab 切换" : "Esc / Tab 返回原候选"
+        groupHint.stringValue = snapshot.rewriteState == nil ? FlowBarMetrics.rewriteHint : "Esc / Tab 返回原候选"
         updateCandidates()
     }
 
@@ -268,16 +267,14 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         let decodeGroup = makeCandidateGroupView()
         let footer = makeFooterView()
 
-        root.addArrangedSubview(header)
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(decodeGroup)
-        root.addArrangedSubview(separator())
-        root.addArrangedSubview(footer)
+        for view in [header, separator(), decodeGroup, separator(), footer] {
+            root.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+        }
 
         NSLayoutConstraint.activate([
-            header.widthAnchor.constraint(equalTo: root.widthAnchor),
-            decodeGroup.widthAnchor.constraint(equalTo: root.widthAnchor),
-            footer.widthAnchor.constraint(equalTo: root.widthAnchor)
+            header.heightAnchor.constraint(equalToConstant: FlowBarMetrics.headerHeight),
+            footer.heightAnchor.constraint(equalToConstant: FlowBarMetrics.footerHeight)
         ])
 
         return root
@@ -286,7 +283,8 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
     private func makeHeaderView() -> NSView {
         let header = NSStackView()
         header.orientation = .horizontal
-        header.alignment = .top
+        header.alignment = .centerY
+        header.distribution = .fill
         header.spacing = FlowBarMetrics.headerGap
         header.edgeInsets = NSEdgeInsets(
             top: FlowBarMetrics.headerTopBottomPadding,
@@ -313,11 +311,11 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         inputField.isBordered = false
         inputField.drawsBackground = false
         inputField.focusRingType = .none
-        inputField.lineBreakMode = .byTruncatingTail
+        inputField.usesSingleLineMode = true
+        inputField.lineBreakMode = .byTruncatingHead
+        inputField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        inputField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         inputField.translatesAutoresizingMaskIntoConstraints = false
-
-        rawTextLabel.font = .monospacedSystemFont(ofSize: 12.5, weight: .medium)
-        rawTextLabel.textColor = FlowBarPalette.text2
 
         statusLabel.font = .systemFont(ofSize: 10, weight: .bold)
         statusLabel.textColor = FlowBarPalette.text3
@@ -338,6 +336,10 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         engine.alignment = .centerY
         engine.spacing = 5
 
+        for view in [statusLabel, engineLabel, engine] {
+            view.setContentCompressionResistancePriority(.required, for: .horizontal)
+            view.setContentHuggingPriority(.required, for: .horizontal)
+        }
         header.addArrangedSubview(glyph)
         header.addArrangedSubview(inputField)
         header.addArrangedSubview(statusLabel)
@@ -345,7 +347,7 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
 
         NSLayoutConstraint.activate([
             inputField.heightAnchor.constraint(equalToConstant: 22),
-            inputField.widthAnchor.constraint(greaterThanOrEqualToConstant: 300)
+            inputField.widthAnchor.constraint(greaterThanOrEqualToConstant: 40)
         ])
 
         return header
@@ -391,8 +393,9 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         group.addArrangedSubview(candidateStack)
 
         NSLayoutConstraint.activate([
-            head.widthAnchor.constraint(equalTo: group.widthAnchor),
-            candidateStack.widthAnchor.constraint(equalTo: group.widthAnchor)
+            head.heightAnchor.constraint(equalToConstant: FlowBarMetrics.groupHeadingHeight),
+            head.widthAnchor.constraint(equalTo: group.widthAnchor, constant: -2 * FlowBarMetrics.groupLeftRightPadding),
+            candidateStack.widthAnchor.constraint(equalTo: head.widthAnchor)
         ])
 
         return group
@@ -445,14 +448,15 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
             view.removeFromSuperview()
         }
 
-        if state.candidates.isEmpty {
-            candidateStack.addArrangedSubview(makeEmptyCandidateRow())
-            return
+        guard let panel = window as? NSPanel else { return }
+        let width = NSScreen.main?.visibleFrame.width ?? 1440
+        let layout = FlowBarMetrics.Layout(state: state, screenWidth: width)
+        let rows = zip(state.visibleCandidates, layout.rows).map { makeCandidateRow($0, layout: $1) }
+        for row in rows.isEmpty ? [makeEmptyCandidateRow()] : rows {
+            candidateStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: candidateStack.widthAnchor).isActive = true
         }
-
-        for candidate in state.visibleCandidates {
-            candidateStack.addArrangedSubview(makeCandidateRow(candidate))
-        }
+        position(panel, size: layout.size)
     }
 
     private func setRawInput(_ text: String) {
@@ -460,7 +464,6 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         if inputField.stringValue != state.rawInput {
             inputField.stringValue = state.rawInput
         }
-        rawTextLabel.stringValue = state.rawInput
         statusLabel.stringValue = state.rawInput.isEmpty ? "READY" : "RAW"
         updateCandidates()
         inputSession.updateRawInput(state.rawInput)
@@ -499,15 +502,15 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         empty.font = .systemFont(ofSize: 12.5, weight: .regular)
         empty.textColor = FlowBarPalette.text3
         row.addArrangedSubview(empty)
-        row.widthAnchor.constraint(equalToConstant: FlowBarMetrics.panelWidth - (FlowBarMetrics.groupLeftRightPadding * 2)).isActive = true
         return row
     }
 
-    private func makeCandidateRow(_ candidate: FlowCandidate) -> NSView {
+    private func makeCandidateRow(_ candidate: FlowCandidate, layout: FlowBarMetrics.Row) -> NSView {
         let isSelected = candidate.index == state.selectedCandidateIndex
         let row = NSStackView()
         row.orientation = .horizontal
-        row.alignment = .top
+        row.alignment = .centerY
+        row.distribution = .fill
         row.spacing = FlowBarMetrics.rowGap
         row.edgeInsets = NSEdgeInsets(
             top: FlowBarMetrics.rowTopBottomPadding,
@@ -541,10 +544,14 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         badge.widthAnchor.constraint(equalToConstant: FlowBarMetrics.badgeWidth).isActive = true
         badge.heightAnchor.constraint(equalToConstant: FlowBarMetrics.badgeWidth).isActive = true
 
-        let text = NSTextField(labelWithString: candidate.text)
+        let text = NSTextField(wrappingLabelWithString: candidate.text)
         text.font = .systemFont(ofSize: 14.5, weight: isSelected ? .semibold : .regular)
         text.textColor = FlowBarPalette.text1
-        text.lineBreakMode = .byTruncatingTail
+        text.maximumNumberOfLines = layout.lineLimit
+        text.preferredMaxLayoutWidth = layout.textWidth
+        text.lineBreakMode = .byWordWrapping
+        text.cell?.truncatesLastVisibleLine = true
+        text.setContentHuggingPriority(.defaultLow, for: .horizontal)
         text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let detail = NSTextField(labelWithString: isSelected ? "首选" : candidate.detail)
@@ -554,10 +561,12 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
 
         row.addArrangedSubview(badge)
         row.addArrangedSubview(text)
-        row.addArrangedSubview(NSView())
         row.addArrangedSubview(detail)
+        NSLayoutConstraint.activate([
+            detail.widthAnchor.constraint(equalToConstant: layout.detailWidth),
+            row.heightAnchor.constraint(equalToConstant: layout.height)
+        ])
 
-        row.widthAnchor.constraint(equalToConstant: FlowBarMetrics.panelWidth - (FlowBarMetrics.groupLeftRightPadding * 2)).isActive = true
         return row
     }
 
@@ -570,9 +579,8 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
         return view
     }
 
-    private func position(_ panel: NSPanel, placement: FlowPlacement) {
+    private func position(_ panel: NSPanel, size: CGSize) {
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = panel.frame.size
         let y: CGFloat
         switch placement.edge {
         case .top:
@@ -585,7 +593,10 @@ final class FlowBarWindowController: NSWindowController, NSTextFieldDelegate {
             x: screenFrame.midX - size.width / 2,
             y: y
         )
-        panel.setFrameOrigin(origin)
+        let frame = NSRect(origin: origin, size: size)
+        if panel.frame != frame {
+            panel.setFrame(frame, display: panel.isVisible)
+        }
     }
 }
 

@@ -156,7 +156,7 @@ def test_stdio_mock_server_cancel_concurrency_and_eof_cleanup(tmp_path):
             if receive()["ai"] == "local":
                 break
             time.sleep(0.02)
-        send("r1", "/rerank", raw="slow", candidates=["我"])
+        send("r1", "/rerank", raw="slow", candidates=["我", "握"])
         wait_for(tmp_path / "started")
         send("d2", "/decode", raw="wozaixie code review")
         assert receive()["candidates"][0]["text"] == "我在写 code review"
@@ -168,7 +168,7 @@ def test_stdio_mock_server_cancel_concurrency_and_eof_cleanup(tmp_path):
         send("r2", "/rerank", raw="wo", candidates=["握", "我"])
         result = receive()
         assert result["id"] == "r2" and [c["text"] for c in result["candidates"]] == ["我", "握"]
-        send("r3", "/rerank", raw="slow", candidates=["我"])
+        send("r3", "/rerank", raw="slow", candidates=["我", "握"])
         assert receive()["status"] == "timeout"
     finally:
         proc.stdin.close()
@@ -279,12 +279,14 @@ def test_local_pick_is_numbered_bounded_and_stable(count):
     req = EnhancementRequest(raw="di", candidates=candidates)
     body = completion(OpenAICompatClient(local_port=1), "/rerank", req)
     schema = body["response_format"]["json_schema"]
-    assert schema["strict"] and body["max_tokens"] == 12
+    assert schema["strict"] and body["max_tokens"] == 6
     assert schema["schema"] == {
         "type": "object", "required": ["pick"], "additionalProperties": False,
         "properties": {"pick": {"type": "integer", "minimum": 1, "maximum": count}},
     }
-    assert json.loads(body["messages"][1]["content"])["candidates"] == {
+    user = json.loads(body["messages"][1]["content"])
+    assert ("raw" in user) == (count > 1)
+    assert user["candidates"] == {
         str(i): text for i, text in enumerate(candidates, 1)
     }
     for index in range(count):

@@ -15,6 +15,17 @@ COMPONENTS = {
 }
 
 
+# Luna already includes gn/ng, iou/iu, uei/ui, uen/un and abbreviation.
+# Keep the supplemental spellings lower priority than exact syllables.
+SIMP_PATCH = """patch:
+  translator/dictionary: nerva_pinyin
+  speller/algebra/+:
+    - derive/([aeiou])ng$/$1mg/correction
+    - derive/^([zcs])h/$1/correction
+    - derive/^([zcs])([^h])/$1h$2/correction
+"""
+
+
 def fetch(name: str, revision: str, work: Path, output: Path) -> None:
     def git(*args: str) -> bytes:
         return subprocess.check_output(["git", "-C", str(work), *args], timeout=120)
@@ -57,7 +68,7 @@ def prepare(output: Path) -> None:
             "patch:\n  schema_list:\n    - schema: luna_pinyin_simp\n    - schema: luna_pinyin\n"
         )
         (staging / "luna_pinyin_simp.custom.yaml").write_text(
-            "patch:\n  translator/dictionary: nerva_pinyin\n"
+            SIMP_PATCH, encoding="utf-8"
         )
         staging.rename(output)
 

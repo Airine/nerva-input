@@ -200,6 +200,14 @@ void decode(RimeApi* api, RimeSessionId session, const std::string& input) {
     print_candidates({input});
     return;
   }
+  // A frame already contains the complete composition. For plain pinyin,
+  // build one syllable graph instead of rebuilding it after every key.
+  // Punctuation and hotkeys still need the commit handling below.
+  if (!input.empty() && input.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == std::string::npos &&
+      RIME_API_AVAILABLE(api, set_input) && api->set_input(session, input.c_str())) {
+    print_candidates(collect_candidates(api, session, max_candidates(), {}));
+    return;
+  }
   std::string prefix;
   for (char ch : input) {
     if (std::strchr(",.?!;:", ch)) {

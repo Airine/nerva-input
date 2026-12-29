@@ -107,6 +107,15 @@ final class EngineClient {
         if let data = try? JSONEncoder().encode(cancel) { send(data) { _ in } }
     }
 
+    static func enhancementTimeout(_ route: EngineFrame.Route, composition: BestInputComposition) -> TimeInterval {
+        guard route == .rerank else { return 3 }
+        guard composition.ai == "local", var text = composition.candidates.first?.text else { return 0.9 }
+        for term in composition.protectedTerms where !term.isEmpty {
+            text = text.replacingOccurrences(of: term, with: " ")
+        }
+        return text.contains(where: { $0.isASCII && $0.isLowercase }) ? 3 : 0.9
+    }
+
     func enhance(_ route: EngineFrame.Route, composition: BestInputComposition,
                  completion: @escaping ([EngineCandidate], String) -> Void) {
         cancelEnhancement()
@@ -138,7 +147,10 @@ final class EngineClient {
                 let result = Self.response(data)
                 DispatchQueue.main.async { deliver(result) }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + (route == .rerank ? 0.9 : 3)) { [weak self] in
+            // A local phonetic repair can generate a whole sentence. Only
+            // extend the watchdog if an unprotected Latin fragment remains.
+            let budget = Self.enhancementTimeout(route, composition: composition)
+            DispatchQueue.main.asyncAfter(deadline: .now() + budget) { [weak self] in
                 guard let self, self.inFlight == id else { return }
                 self.cancelEnhancement()
                 completion([], "timeout")

@@ -16,7 +16,8 @@ from best_input_method.baseline import (
 from best_input_method.engine import CompositionEngine
 from best_input_method.lexicon import EnglishLexicon
 from best_input_method.llm.deepseek import OpenAICompatClient
-from best_input_method.llm.operations import PROMPTS, checked_candidates, completion
+from best_input_method.llm import recovery
+from best_input_method.llm.operations import PROMPTS, checked_candidates, completion, protected
 from best_input_method.service.models import DecodeRequest, DecodeResponse, EnhancementRequest
 
 
@@ -74,9 +75,13 @@ class EngineService:
         status = unavailable
         if client and client.is_configured:
             try:
-                timeout = 0.65 if path == "/rerank" else 2.5
+                repair = recovery.plan(request, protected(request)) if client.local and path == "/rerank" else None
+                timeout = 0.65 if path == "/rerank" and not repair else 2.5
                 async with asyncio.timeout(min(timeout, client.settings.timeout_seconds)):
-                    payload = completion(client, path, request)
+                    # Only recovery needs short dictionary lookups. Keep the
+                    # pipe reader free for new decodes and cancellation.
+                    hints = await asyncio.to_thread(repair.hints, self.engine.baseline.probe_pinyin) if repair else None
+                    payload = completion(client, path, request, hints=hints)
                     if http is None:
                         async with httpx.AsyncClient(trust_env=False) as temporary:
                             result = await client.request(temporary, payload)

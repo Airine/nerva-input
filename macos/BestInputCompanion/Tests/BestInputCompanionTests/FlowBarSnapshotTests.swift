@@ -52,7 +52,7 @@ import Testing
         var state = FlowBarState()
         state.apply(FlowBarSnapshotMessage(rawInput: "raw", candidates: candidates,
                                            selectedCandidateIndex: selected, requiresInputFocus: false))
-        #expect(state.visibleCandidates.count == 4)
+        #expect(state.visibleCandidates.count == 5)
         #expect(state.visibleCandidates.contains { $0.index == selected })
     }
 }

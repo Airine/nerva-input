@@ -37,21 +37,38 @@ class RimeBaselineAdapter(BaselineAdapter):
                 except subprocess.TimeoutExpired:
                     child.kill()
 
-    def _exchange(self, raw: str, env: dict[str, str]) -> list[str]:
+    def probe_pinyin(self, raw: str, deadline: float) -> str | None:
+        if not raw.isascii() or not raw.isalpha() or not self._bridge_lock.acquire(blocking=False):
+            return None
+        try:
+            if self._child is None or self._child.poll() is not None or perf_counter() >= deadline:
+                return None
+            texts = self._exchange(raw, {}, deadline=deadline)
+            return texts[0] if texts else None
+        except (OSError, RimeUnavailable):
+            return None
+        finally:
+            self._bridge_lock.release()
+
+    def _exchange(self, raw: str, env: dict[str, str], *, deadline: float | None = None) -> list[str]:
         if self._child is not None and self._child.poll() is not None:
             self._stop_bridge()
         if self._child is None:
+            if deadline is not None:
+                return []
             self._child = subprocess.Popen(
                 [self.command, "--stream"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, env=env, bufsize=0,
             )
         child = self._child
-        deadline = perf_counter() + self.timeout_seconds
+        deadline = deadline if deadline is not None else perf_counter() + self.timeout_seconds
         try:
             child.stdin.write(raw.encode() + b"\n")
             line = bytearray()
             while len(line) <= 256 * 1024:
                 if not select.select([child.stdout], [], [], max(0, deadline - perf_counter()))[0]:
+                    # Do not wait for a timed-out frame or consume it on the next request.
+                    child.kill()
                     raise RimeUnavailable("Rime bridge timed out.")
                 chunk = os.read(child.stdout.fileno(), 8192)
                 if not chunk:
